@@ -1,0 +1,28 @@
+# Save to ~/.config/barbar/barbar.toml. All keys are optional except names/sources.
+[bar]
+height = 32
+background = "#181b24ee"
+accent = "#a6b8fa"
+displays = "all"
+
+[[items]]
+name = "brand"
+icon = "◈"
+label = "barbar"
+
+[[plugins]]
+name = "aerospace"
+source = "builtin:aerospace"
+interval_ms = 10000 # Reconcile missed events and reconnects; focus updates use the stream.
+[plugins.settings]
+hide_empty = false
+
+[[plugins]]
+name = "battery"
+source = "builtin:battery"
+interval_ms = 60000
+
+[[plugins]]
+name = "clock"
+source = "builtin:clock"
+interval_ms = 1000

@@ -1,0 +1,30 @@
+/target/
+/dist/
+/coverage/
+*.profraw
+*.profdata
+
+# Local configuration, credentials, and runtime output.
+/barbar.toml
+.env
+.env.*
+!.env.example
+.direnv/
+*.log
+*.sock
+*.p12
+*.p8
+*.mobileprovision
+
+# Editor, Python test, and macOS generated files.
+.idea/
+.vscode/
+*.swp
+*~
+__pycache__/
+*.py[cod]
+.venv/
+.DS_Store
+.AppleDouble
+xcuserdata/
+*.xcuserstate

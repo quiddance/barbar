@@ -1,0 +1,46 @@
+name: checks
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: checks-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS (${{ matrix.arch }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-15
+            arch: arm64
+          - os: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@b725eda525362e7cf34af9a7243cac1e3f01a7ec # stable
+        with:
+          components: rustfmt, clippy
+      - name: Format, lint, build, and test
+        run: make test
+      - name: Build and verify the app bundle
+        run: |
+          make app
+          codesign --verify --strict target/Barbar.app
+          ditto -c -k --keepParent target/Barbar.app target/Barbar-${{ matrix.arch }}.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: Barbar-${{ matrix.arch }}
+          path: target/Barbar-${{ matrix.arch }}.zip
+          if-no-files-found: error
+          retention-days: 14
