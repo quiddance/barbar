@@ -1,0 +1,136 @@
+{
+  "before": {
+    "recorded_at_utc": "2026-11-03T23:19:59.804631+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+    "binary_sha256": "5c95dce167f1d80603f3d891bb51cbc4e4d6acd13edd352785ac1f099d8856ae",
+    "scenario": "Visible 32pt bar, 20 Lua VMs in one process, 20 fixed-width SF Symbol items; idle then 10 events/sec updating all items",
+    "idle": {
+      "seconds": 20.005,
+      "events": 0,
+      "cpu_percent_one_core": 0.024,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 0.4,
+      "resident_mib_median": 52.61,
+      "footprint_mib_median": 17.02,
+      "footprint_mib_peak_sampled": 17.34
+    },
+    "updates": {
+      "seconds": 20.008,
+      "events": 200,
+      "cpu_percent_one_core": 2.925,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 16.39,
+      "resident_mib_median": 61.19,
+      "footprint_mib_median": 222.17,
+      "footprint_mib_peak_sampled": 222.61
+    }
+  },
+  "caches": {
+    "recorded_at_utc": "2026-11-03T23:29:55.795818+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+    "binary_sha256": "56e9b2b02a7d71c2cd8f33a83dfbc77eb9e11ed16f1d1cdca100dc531e5a34b9",
+    "scenario": "Visible 32pt bar, 20 Lua VMs in one process, 20 fixed-width SF Symbol items; idle then 10 events/sec updating all items",
+    "idle": {
+      "seconds": 20.01,
+      "events": 0,
+      "cpu_percent_one_core": 0.002,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 0.2,
+      "resident_mib_median": 52.0,
+      "footprint_mib_median": 16.45,
+      "footprint_mib_peak_sampled": 16.84
+    },
+    "updates": {
+      "seconds": 20.01,
+      "events": 200,
+      "cpu_percent_one_core": 2.414,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 16.34,
+      "resident_mib_median": 60.55,
+      "footprint_mib_median": 221.55,
+      "footprint_mib_peak_sampled": 221.81
+    }
+  },
+  "rejected_no_fade": {
+    "recorded_at_utc": "2026-11-03T23:34:13.010031+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+    "binary_sha256": "8bcfdc87ab0b5c958fca707fe397a21008ef35103ff470deba4ee2ae518b1fda",
+    "scenario": "Visible 32pt bar, 20 Lua VMs in one process, 20 fixed-width SF Symbol items; idle then 10 events/sec updating all items",
+    "idle": {
+      "seconds": 20.005,
+      "events": 0,
+      "cpu_percent_one_core": 0.003,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 0.25,
+      "resident_mib_median": 51.77,
+      "footprint_mib_median": 16.06,
+      "footprint_mib_peak_sampled": 16.63
+    },
+    "updates": {
+      "seconds": 20.005,
+      "events": 200,
+      "cpu_percent_one_core": 2.682,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 16.1,
+      "resident_mib_median": 60.45,
+      "footprint_mib_median": 216.27,
+      "footprint_mib_peak_sampled": 216.74
+    }
+  },
+  "rejected_no_backing_layer": {
+    "recorded_at_utc": "2026-11-03T23:37:45.376553+00:00",
+    "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+    "binary_sha256": "6537fb974befb87cbb3364ec4bdc6e0abd15dd43eba8d7a392cf08a0a40a02f2",
+    "scenario": "Visible 32pt bar, 20 Lua VMs in one process, 20 fixed-width SF Symbol items; idle then 10 events/sec updating all items",
+    "idle": {
+      "seconds": 20.005,
+      "events": 0,
+      "cpu_percent_one_core": 0.003,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 0.15,
+      "resident_mib_median": 52.53,
+      "footprint_mib_median": 16.77,
+      "footprint_mib_peak_sampled": 17.16
+    },
+    "updates": {
+      "seconds": 20.003,
+      "events": 200,
+      "cpu_percent_one_core": 4.767,
+      "child_cpu_ms": 0.0,
+      "interrupt_wakeups_per_second": 17.8,
+      "resident_mib_median": 65.2,
+      "footprint_mib_median": 227.77,
+      "footprint_mib_peak_sampled": 227.88
+    }
+  },
+  "notes": [
+    "One Apple Silicon Mac, macOS 26.5; each phase 20 seconds after a three-second startup warmup.",
+    "Main comparison uses the same visible fixed-width items, fonts, symbols, default fades, and event rate. Twenty independent Lua VMs share one Barbar process. Update phase emits 10 events/second, producing 200 item mutations/second.",
+    "CPU counts the daemon only, as a percentage of one core. Child CPU time is recorded separately. RSS and physical footprint are different metrics; footprint includes attributed graphics allocations.",
+    "Physical footprint is sampled every 100ms; the sampled peak is not a lifetime peak. Measurements vary with macOS graphics caching and host activity.",
+    "The two rejected experiments used a separate temporary IPC directory to avoid interrupting parallel work. Neither rendering experiment is included in the change.",
+    "This is not a SketchyBar comparison or a memory-leak/long-duration soak test."
+  ],
+  "normal_configuration_before": {
+    "seconds": 30.002,
+    "events": 0,
+    "cpu_percent_one_core": 0.829,
+    "child_cpu_ms": 138.584,
+    "interrupt_wakeups_per_second": 12.3,
+    "resident_mib_median": 75.52,
+    "footprint_mib_median": 222.36,
+    "footprint_mib_peak_sampled": 223.5,
+    "scenario": "Current visible user configuration; read-only measurement; parallel settings work may cause UI events"
+  },
+  "normal_configuration_after": {
+    "seconds": 30.001,
+    "events": 0,
+    "cpu_percent_one_core": 0.674,
+    "child_cpu_ms": 143.741,
+    "interrupt_wakeups_per_second": 13.43,
+    "resident_mib_median": 72.66,
+    "footprint_mib_median": 220.58,
+    "footprint_mib_peak_sampled": 220.59,
+    "scenario": "Current visible user configuration after installing the renderer caches; read-only measurement; parallel settings work may cause UI events"
+  }
+}

@@ -10,6 +10,7 @@ test:
 	cargo fmt --check
 	cargo clippy --all-targets --locked -- -D warnings
 	cargo test --all-targets --locked
+	python3 tests/native_render.py
 	cargo build --locked
 	python3 tests/smoke.py
 

@@ -42,12 +42,20 @@ static NSColor *color(NSString *hex) {
 static NSDictionary *textAttributes(NSDictionary *style, NSDictionary *bar, NSColor *fallback) {
     NSString *family = [style[@"font"] isKindOfClass:NSString.class] ? style[@"font"] : bar[@"font"];
     CGFloat size = [style[@"size"] isKindOfClass:NSNumber.class] ? [style[@"size"] doubleValue] : [bar[@"font_size"] doubleValue];
+    NSColor *fg = [style[@"color"] isKindOfClass:NSString.class] ? color(style[@"color"]) : fallback;
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; cache.countLimit = 256; });
+    NSArray *key = @[family, @(size), fg, style[@"align"] ?: @"left"];
+    NSDictionary *attributes = [cache objectForKey:key];
+    if (attributes) return attributes;
     NSFont *font = [NSFont fontWithName:family size:size] ?: [NSFont systemFontOfSize:size weight:NSFontWeightMedium];
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
     paragraph.alignment = [style[@"align"] isEqual:@"center"] ? NSTextAlignmentCenter : [style[@"align"] isEqual:@"right"] ? NSTextAlignmentRight : NSTextAlignmentLeft;
-    NSColor *fg = [style[@"color"] isKindOfClass:NSString.class] ? color(style[@"color"]) : fallback;
-    return @{NSFontAttributeName:font, NSForegroundColorAttributeName:fg, NSParagraphStyleAttributeName:paragraph};
+    attributes = @{NSFontAttributeName:font, NSForegroundColorAttributeName:fg, NSParagraphStyleAttributeName:paragraph};
+    [cache setObject:attributes forKey:key];
+    return attributes;
 }
 
 static NSString *limitedText(NSString *text, NSDictionary *style) {
@@ -144,7 +152,7 @@ static double ease(double progress, NSString *easing) {
 @property NSScreen *screen;
 @property NSUInteger screenIndex;
 @property NSMutableArray<NSDictionary *> *layout;
-@property NSMutableDictionary<NSString *, NSImage *> *images;
+@property NSCache *images;
 @property NSMutableArray *accessible;
 @property NSString *hovered;
 @property NSArray *popupItems;
@@ -185,7 +193,7 @@ static double ease(double progress, NSString *easing) {
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _layout = [NSMutableArray new];
-        _images = [NSMutableDictionary new];
+        _images = [NSCache new]; _images.countLimit = 128;
         _accessible = [NSMutableArray new];
         _transitions = [NSMutableDictionary new]; _seenAnimations = [NSMutableDictionary new];
     }
@@ -294,6 +302,7 @@ static double ease(double progress, NSString *easing) {
         notchR = NSMinX(self.screen.auxiliaryTopRightArea) - self.window.frame.origin.x + 6;
     }
     NSMutableDictionary<NSString *, NSMutableArray *> *groups = [NSMutableDictionary new];
+    NSMutableDictionary<NSString *, NSNumber *> *widths = [NSMutableDictionary new];
     for (NSString *position in @[@"left", @"right", @"center", @"notch_left", @"notch_right"]) groups[position] = [NSMutableArray new];
     NSMutableArray *candidates = [NSMutableArray new];
     if (self.popupItems) {
@@ -304,16 +313,17 @@ static double ease(double progress, NSString *easing) {
         NSUInteger display = [item[@"display"] unsignedIntegerValue];
         if (![item[@"drawing"] boolValue] || (display && display != self.screenIndex)) continue;
         [groups[self.popupItems ? @"left" : item[@"position"]] addObject:item];
+        widths[item[@"name"]] = @([self width:item]);
     }
     CGFloat left = pad, right = self.bounds.size.width - pad;
     CGFloat rightWidth = 0, centerWidth = 0;
-    for (NSDictionary *item in groups[@"right"]) rightWidth += [self width:item] + gap;
-    for (NSDictionary *item in groups[@"center"]) centerWidth += [self width:item] + gap;
+    for (NSDictionary *item in groups[@"right"]) rightWidth += [widths[item[@"name"]] doubleValue] + gap;
+    for (NSDictionary *item in groups[@"center"]) centerWidth += [widths[item[@"name"]] doubleValue] + gap;
     for (NSString *position in @[@"left", @"right", @"notch_left", @"notch_right", @"center"]) {
         NSArray *items = groups[position];
         CGFloat total = 0, capacity = 0;
         for (NSDictionary *item in items) {
-            CGFloat width = [self width:item];
+            CGFloat width = [widths[item[@"name"]] doubleValue];
             total += width + gap;
             if ([item[@"width"] doubleValue] == 0) capacity += MAX(0, width - 24);
         }
@@ -335,7 +345,7 @@ static double ease(double progress, NSString *easing) {
         if ([position isEqual:@"notch_left"]) x = (notchL >= 0 ? notchL : self.bounds.size.width / 2) - total;
         if ([position isEqual:@"notch_right"]) x = notchR >= 0 ? notchR : self.bounds.size.width / 2;
         for (NSDictionary *item in items) {
-            CGFloat width = self.popupItems ? self.bounds.size.width - 2 * pad : [self width:item];
+            CGFloat width = self.popupItems ? self.bounds.size.width - 2 * pad : [widths[item[@"name"]] doubleValue];
             if (!self.popupItems && [item[@"width"] doubleValue] == 0) width -= MAX(0, width - 24) * reduction;
             CGFloat rowHeight = self.popupItems ? [bar[@"height"] doubleValue] : height;
             CGFloat rowY = self.popupItems ? self.layout.count * rowHeight + pad : 0;
@@ -368,6 +378,7 @@ static double ease(double progress, NSString *easing) {
     self.scrolling = NO;
     for (NSDictionary *entry in self.layout) {
         NSDictionary *item = entry[@"item"];
+        if (![item[@"icon_style"][@"scroll"] boolValue] && ![item[@"label_style"][@"scroll"] boolValue]) continue;
         CGFloat available = [entry[@"rect"] rectValue].size.width - [item[@"padding_left"] doubleValue] - [item[@"padding_right"] doubleValue];
         NSString *icon = imageIcon(item[@"icon"]) ? @"" : limitedText(item[@"icon"], item[@"icon_style"]);
         CGFloat iconWidth = [icon sizeWithAttributes:textAttributes(item[@"icon_style"], bar, NSColor.whiteColor)].width;
@@ -467,7 +478,9 @@ static double ease(double progress, NSString *easing) {
         }
         if (imageIcon(item[@"icon"]) || [item[@"image"] length]) {
             NSString *key = [item[@"image"] length] ? item[@"image"] : item[@"icon"];
-            NSImage *image = self.images[key];
+            BOOL symbol = [key hasPrefix:@"symbol:"];
+            id cacheKey = symbol ? (id)@[key, fg] : key;
+            NSImage *image = [self.images objectForKey:cacheKey];
             if ([key isEqual:@"media.artwork"]) image = bb_media_artwork();
             else if (!image) {
                 if ([key hasPrefix:@"app:"]) {
@@ -475,13 +488,13 @@ static double ease(double progress, NSString *easing) {
                     if (url) image = [NSWorkspace.sharedWorkspace iconForFile:url.path];
                 } else if ([key hasPrefix:@"symbol:"]) image = [NSImage imageWithSystemSymbolName:[key substringFromIndex:7] accessibilityDescription:nil];
                 else image = [[NSImage alloc] initWithContentsOfFile:key.stringByExpandingTildeInPath];
-                if (image) self.images[key] = image;
+                if (symbol) image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[fg]]];
+                if (image) [self.images setObject:image forKey:cacheKey];
             }
-            if ([key hasPrefix:@"symbol:"]) image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[fg]]];
             CGFloat size = MIN([item[@"image_size"] doubleValue], MIN(textRect.size.width, textRect.size.height));
             [NSGraphicsContext saveGraphicsState];
             NSRect imageRect = NSMakeRect(textRect.origin.x, NSMidY(rect) - size / 2, size, size);
-            if (![key hasPrefix:@"symbol:"]) [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:[item[@"corner_radius"] doubleValue] yRadius:[item[@"corner_radius"] doubleValue]] addClip];
+            if (!symbol) [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:[item[@"corner_radius"] doubleValue] yRadius:[item[@"corner_radius"] doubleValue]] addClip];
             if (image) [image drawInRect:imageFit(image, imageRect) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
             [NSGraphicsContext restoreGraphicsState];
             textRect.origin.x += size + 6; textRect.size.width = MAX(0, textRect.size.width - size - 6);
