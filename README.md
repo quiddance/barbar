@@ -90,6 +90,8 @@ greeting = "Hello"
 
 Bar geometry uses points. Other bar fields are `margin`, `offset`, `padding`, `gap`, `corner_radius`, `foreground`, `font`, `font_size`, `hidden`, `blur`, `shadow`, `border_color`, `border_width`, and `show_in_fullscreen`. A table such as `[bar.display_overrides.2]` overrides bar fields for the second display.
 
+Barbar hides in fullscreen by default and returns when you leave it. The bar and its popup panels sit below the macOS menu bar, so an auto-hidden menu bar can slide over them when revealed. Set `show_in_fullscreen = true` to opt into fullscreen display.
+
 Items have these options:
 
 | Fields | Use |

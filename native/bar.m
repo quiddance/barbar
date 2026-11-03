@@ -607,6 +607,8 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
     }
 }
 
+static char presentationContext;
+
 @interface BBApp : NSObject <NSApplicationDelegate>
 @property NSDictionary *snapshot;
 @property NSMutableArray<NSPanel *> *panels;
@@ -614,6 +616,7 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
 @property id outsideMonitor;
 @property id localMonitor;
 @property NSArray *runningDetectors;
+@property BOOL observingPresentation;
 - (void)apply:(NSDictionary *)snapshot;
 @end
 
@@ -642,6 +645,8 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screens:) name:NSApplicationDidChangeScreenParametersNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clock:) name:NSSystemClockDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clock:) name:NSSystemTimeZoneDidChangeNotification object:nil];
+    [NSApp addObserver:self forKeyPath:@"currentSystemPresentationOptions" options:NSKeyValueObservingOptionNew context:&presentationContext];
+    self.observingPresentation = YES;
     [self apply:self.snapshot];
     NSRunningApplication *app = NSWorkspace.sharedWorkspace.frontmostApplication;
     emit(@"front_app.changed", @{@"name":app.localizedName ?: @"", @"bundle_id":app.bundleIdentifier ?: @""});
@@ -649,7 +654,12 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
 - (void)dismissPopups {
     for (NSString *name in self.popups) emit(@"popup.closed", @{@"item":name});
 }
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != &presentationContext) { [super observeValueForKeyPath:keyPath ofObject:object change:change context:context]; return; }
+    dispatch_async(dispatch_get_main_queue(), ^{ if (self.observingPresentation) [self apply:self.snapshot]; });
+}
 - (void)frontApp:(NSNotification *)note {
+    [self apply:self.snapshot];
     bb_desktop_refresh();
     NSRunningApplication *app = note.userInfo[NSWorkspaceApplicationKey];
     emit(@"front_app.changed", @{@"name":app.localizedName ?: @"", @"bundle_id":app.bundleIdentifier ?: @""});
@@ -657,7 +667,7 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
 - (void)sleep:(NSNotification *)note { emit(@"system.sleep", @{}); }
 - (void)wake:(NSNotification *)note { emit(@"system.woke", @{}); bb_desktop_refresh(); }
 - (void)clock:(NSNotification *)note { emit(@"clock.changed", @{}); }
-- (void)space:(NSNotification *)note { emit(@"space.changed", @{}); bb_desktop_refresh(); }
+- (void)space:(NSNotification *)note { [self dismissPopups]; [self apply:self.snapshot]; emit(@"space.changed", @{}); bb_desktop_refresh(); }
 - (void)screens:(NSNotification *)note { [self apply:self.snapshot]; emit(@"display.changed", @{}); bb_desktop_refresh(); }
 - (void)apply:(NSDictionary *)snapshot {
     if (self.runningDetectors && ![self.runningDetectors isEqual:snapshot[@"detectors"]]) {
@@ -677,8 +687,8 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
     while (self.panels.count > count) { [self.panels.lastObject close]; [self.panels removeLastObject]; }
     while (self.panels.count < count) {
         NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
-        panel.level = NSStatusWindowLevel;
-        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary | NSWindowCollectionBehaviorStationary;
+        panel.level = NSMainMenuWindowLevel - 1;
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorStationary;
         panel.opaque = NO;
         panel.backgroundColor = NSColor.clearColor;
         panel.hasShadow = NO;
@@ -700,8 +710,10 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
         CGFloat y = [effectiveBar[@"position"] isEqual:@"top"] ? NSMaxY(frame) - height - offset : NSMinY(frame) + offset;
         NSPanel *panel = self.panels[i];
         panel.hasShadow = [effectiveBar[@"shadow"] boolValue];
-        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary | ([effectiveBar[@"show_in_fullscreen"] boolValue] ? NSWindowCollectionBehaviorFullScreenAuxiliary : 0);
-        if ([effectiveBar[@"hidden"] boolValue]) {
+        BOOL showInFullscreen = [effectiveBar[@"show_in_fullscreen"] boolValue];
+        panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary | (showInFullscreen ? NSWindowCollectionBehaviorFullScreenAuxiliary : NSWindowCollectionBehaviorFullScreenNone);
+        BOOL fullscreen = (NSApp.currentSystemPresentationOptions & NSApplicationPresentationFullScreen) != 0;
+        if ([effectiveBar[@"hidden"] boolValue] || (fullscreen && !showInFullscreen)) {
             [panel orderOut:nil];
             BBView *view = content(panel); view.targetSnapshot = effectiveSnapshot;
             [view.frameTimer invalidate]; view.frameTimer = nil; [view.transitions removeAllObjects];
@@ -737,11 +749,12 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
             if (!panel) {
                 panel = [[NSPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
                 panel.opaque = NO; panel.backgroundColor = NSColor.clearColor; panel.hasShadow = YES; panel.hidesOnDeactivate = NO; panel.releasedWhenClosed = NO;
-                panel.level = NSPopUpMenuWindowLevel;
-                panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary;
+                panel.level = parent.level;
+                panel.collectionBehavior = parent.collectionBehavior;
                 panel.contentView = [[BBView alloc] initWithFrame:NSZeroRect]; panel.contentView.wantsLayer = YES;
                 self.popups[name] = panel;
             }
+            panel.level = parent.level; panel.collectionBehavior = parent.collectionBehavior;
             if (panel.parentWindow != parent) { [panel.parentWindow removeChildWindow:panel]; [parent addChildWindow:panel ordered:NSWindowAbove]; }
             NSRect anchor = [parent convertRectToScreen:[parentView convertRect:[entry[@"rect"] rectValue] toView:nil]];
             NSRect available = parentView.screen.visibleFrame;
@@ -758,7 +771,7 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
             [view setTarget:parentView.targetSnapshot]; [panel orderFrontRegardless];
         }
     }
-    for (NSString *name in self.popups.allKeys) if (![open containsObject:name]) { NSPanel *panel = self.popups[name]; [panel.parentWindow removeChildWindow:panel]; [panel close]; [self.popups removeObjectForKey:name]; }
+    for (NSString *name in self.popups.allKeys) if (![open containsObject:name]) { NSPanel *panel = self.popups[name]; [panel.parentWindow removeChildWindow:panel]; [panel close]; [self.popups removeObjectForKey:name]; emit(@"popup.closed", @{@"item":name}); }
 }
 @end
 
@@ -786,6 +799,7 @@ void barbar_run(const char *json) {
         delegate.snapshot = decode(json);
         NSApp.delegate = delegate;
         [NSApp run];
+        if (delegate.observingPresentation) { delegate.observingPresentation = NO; [NSApp removeObserver:delegate forKeyPath:@"currentSystemPresentationOptions" context:&presentationContext]; }
         bb_desktop_stop();
         bb_media_stop();
         bb_sensors_stop();

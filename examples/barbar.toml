@@ -6,6 +6,7 @@ calendar_app = "com.apple.iCal" # App name, path, or bundle identifier.
 [bar]
 height = 32
 displays = "all"
+show_in_fullscreen = false
 
 [[items]]
 name = "brand"

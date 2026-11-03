@@ -103,7 +103,7 @@ impl Default for Bar {
             shadow: false,
             border_color: crate::theme::default_color("transparent"),
             border_width: 0.,
-            show_in_fullscreen: true,
+            show_in_fullscreen: false,
             overflow: "shrink".into(),
             display_overrides: Default::default(),
         }
@@ -692,8 +692,19 @@ mod tests {
 
     #[test]
     fn defaults_and_example_are_valid() {
-        Config::parse("").unwrap();
-        Config::parse(include_str!("../examples/barbar.toml")).unwrap();
+        assert!(!Config::parse("").unwrap().bar.show_in_fullscreen);
+        assert!(
+            !Config::parse(include_str!("../examples/barbar.toml"))
+                .unwrap()
+                .bar
+                .show_in_fullscreen
+        );
+        assert!(
+            Config::parse("[bar]\nshow_in_fullscreen=true")
+                .unwrap()
+                .bar
+                .show_in_fullscreen
+        );
         Config::parse(include_str!("../examples/advanced.toml")).unwrap();
     }
 

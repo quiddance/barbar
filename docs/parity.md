@@ -21,7 +21,7 @@ Here, "implemented" means a code path exists. It does not imply that every relat
 | --- | --- | --- |
 | Native top/bottom bar, dimensions, colors, rounded corners | Implemented, including blur, shadows, borders, and fullscreen visibility setting | More visibility policies and notch-specific styling |
 | Multiple displays and per-item association | Implemented, including per-display bar overrides | Physical multi-monitor and hotplug checks; display indexes are not persistent IDs |
-| All Spaces and fullscreen | AppKit panel behavior implemented | Mission Control and fullscreen edge cases need manual checks |
+| All Spaces and fullscreen | Hidden in fullscreen by default; native fullscreen enter/exit and popup dismissal checked on macOS; bar and popups sit below the native menu bar | Mission Control and multi-display fullscreen need manual checks |
 | Left/center/right and notch-side placement | Implemented, with shrink/hide overflow and separate icon/label styles | Check crowded layouts on notched and small displays |
 | Item add/set/remove/query | Implemented through Lua and JSON IPC, with regex selectors, move/sort, and atomic batches | Broader interaction testing; no SketchyBar syntax compatibility |
 | Text, icons, and images | Native app icons, local images, media artwork, clipping, and scrolling text implemented | Check image scaling and text scrolling across display scales |
