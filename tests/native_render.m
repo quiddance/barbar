@@ -34,6 +34,7 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory];
+        BOOL reducedMotion = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
         NSDictionary *bar = snapshot(@"#ff0000", NO)[@"bar"];
         NSDictionary *red = textAttributes(@{}, bar, NSColor.redColor);
         NSDictionary *blue = textAttributes(@{@"color":@"#0000ff", @"size":@24, @"align":@"right"}, bar, NSColor.redColor);
@@ -58,7 +59,7 @@ int main(void) {
         NSImage *blueIcon = [view.images objectForKey:@[@"symbol:cpu", color(@"#0000ff")]];
         assert(blueIcon && blueIcon != redIcon);
         [view setTarget:snapshot(@"#0000ff", YES)];
-        assert(view.scrolling && view.frameTimer);
+        assert(view.scrolling && (view.frameTimer != nil) == !reducedMotion);
         [view setTarget:snapshot(@"#0000ff", NO)];
         assert(!view.scrolling && !view.frameTimer);
         NSMutableDictionary *animated = [snapshot(@"#0000ff", NO) mutableCopy];
@@ -67,7 +68,7 @@ int main(void) {
         animated[@"animations"] = @[@{@"id":@1, @"item":@"cpu", @"from":item, @"to":target,
             @"duration_ms":@100, @"easing":@"linear", @"queue":@NO}];
         [view setTarget:animated];
-        assert(view.transitions.count && view.frameTimer);
+        assert((view.transitions.count > 0) == !reducedMotion && (view.frameTimer != nil) == !reducedMotion);
         [view setTarget:snapshot(@"#0000ff", NO)];
         assert(!view.transitions.count && !view.frameTimer);
         puts("Native render checks passed: theme changes, symbol reuse, layout measurement, timers, and animations");
