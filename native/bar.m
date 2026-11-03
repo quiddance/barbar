@@ -65,9 +65,13 @@ static void drawText(NSString *text, NSDictionary *style, NSDictionary *bar, NSC
     text = limitedText(text, style);
     NSDictionary *attributes = textAttributes(style, bar, fg);
     NSFont *font = attributes[NSFontAttributeName];
-    rect.origin.y = NSMidY(rect) - font.pointSize * 0.65 + [style[@"y_offset"] doubleValue];
-    rect.size.height = font.pointSize * 1.5;
-    CGFloat width = [text sizeWithAttributes:attributes].width;
+    static NSLayoutManager *layout;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ layout = [NSLayoutManager new]; });
+    NSSize size = [text sizeWithAttributes:attributes];
+    rect.origin.y = NSMidY(rect) + font.capHeight / 2 - [layout defaultBaselineOffsetForFont:font] + [style[@"y_offset"] doubleValue];
+    rect.size.height = size.height;
+    CGFloat width = size.width;
     if ([style[@"scroll"] boolValue] && width > rect.size.width && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
         [NSGraphicsContext saveGraphicsState];
         NSRectClip(rect);
