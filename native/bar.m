@@ -584,6 +584,13 @@ static double ease(double progress, NSString *easing) {
 }
 @end
 
+@interface BBBarPanel : NSPanel
+@end
+@implementation BBBarPanel
+// Bar placement uses the screen edge; AppKit must not reserve the menu bar's height.
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen *)screen { return frame; }
+@end
+
 static BBView *content(NSPanel *panel) {
     if ([panel.contentView isKindOfClass:BBView.class]) return (BBView *)panel.contentView;
     for (NSView *view in panel.contentView.subviews) if ([view isKindOfClass:BBView.class]) return (BBView *)view;
@@ -690,7 +697,7 @@ static char presentationContext;
     if (!self.panels) self.panels = [NSMutableArray new];
     while (self.panels.count > count) { [self.panels.lastObject close]; [self.panels removeLastObject]; }
     while (self.panels.count < count) {
-        NSPanel *panel = [[NSPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
+        NSPanel *panel = [[BBBarPanel alloc] initWithContentRect:NSZeroRect styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel backing:NSBackingStoreBuffered defer:NO];
         panel.level = NSMainMenuWindowLevel - 1;
         panel.collectionBehavior = NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenNone | NSWindowCollectionBehaviorStationary;
         panel.opaque = NO;
