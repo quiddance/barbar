@@ -152,7 +152,7 @@ barbar quit
 The CLI also has `add`, `remove`, `push`, `move` (one-based index), `sort` (name every item exactly once), `batch`, and `sensor`. `set`, `remove`, and `animate` accept `/regex/` item selectors. A batch accepts a JSON array of `add`, `set`, `remove`, `push`, `move`, `sort`, or `configure` operations and applies all of them or none.
 
 ```sh
-barbar batch '[{"command":"set","item":"brand","patch":{"label":"Working"}},{"command":"set","item":"clock","patch":{"highlight":true}}]'
+barbar batch '[{"command":"set","item":"brand","patch":{"label":"Working"}},{"command":"set","item":"time","patch":{"highlight":true}}]'
 ```
 
 `barbar sensor power` reads the latest cached value. It returns `null` until that detector has published a value; enable the detector through config or Lua first.
