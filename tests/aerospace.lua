@@ -1,4 +1,5 @@
 local items, handlers, watched, commands = {}, {}, {}, {}
+local order = {}
 local online, has_stream, empty_focus = true, true, false
 local workspaces = {
     {workspace = "1", ["monitor-appkit-nsscreen-screens-id"] = 2, ["workspace-is-focused"] = true, ["workspace-is-visible"] = true},
@@ -13,12 +14,25 @@ local windows = {
 }
 bar = {
     settings = {hide_empty = true},
-    add = function(item) assert(not items[item.name]); items[item.name] = item end,
+    add = function(item) assert(not items[item.name]); items[item.name] = item; order[#order + 1] = item.name end,
     set = function(name, patch)
         assert(items[name], "unknown item " .. name)
         for k, v in pairs(patch) do items[name][k] = v end
     end,
-    remove = function(name) items[name] = nil end,
+    remove = function(name)
+        items[name] = nil
+        for index, item in ipairs(order) do if item == name then table.remove(order, index); break end end
+    end,
+    query = function()
+        local snapshot = {items={}}
+        for _, name in ipairs(order) do snapshot.items[#snapshot.items + 1] = items[name] end
+        return snapshot
+    end,
+    move = function(name, target)
+        assert(target >= 1 and target <= #order)
+        for index, item in ipairs(order) do if item == name then table.remove(order, index); break end end
+        table.insert(order, target, name)
+    end,
     on = function(event, fn) handlers[event] = fn end,
     watch = function(args, event) watched[#watched + 1] = {args, event} end,
     log = function() end,
@@ -50,6 +64,13 @@ assert(items["aerospace.space.1"].highlight)
 assert(items["aerospace.space.1"].label == "Safari · Terminal")
 assert(not items["aerospace.space.empty"].drawing)
 assert(items["aerospace.active"].label == "Terminal")
+assert(items["aerospace.active"].position == "left")
+assert(order[#order] == "aerospace.active", "focused app must follow the workspaces")
+handlers.tick()
+assert(order[#order] == "aerospace.active", "refresh must preserve title placement")
+workspaces[#workspaces + 1] = {workspace="new", ["monitor-appkit-nsscreen-screens-id"]=1}
+handlers.tick()
+assert(order[#order - 1] == "aerospace.space.new" and order[#order] == "aerospace.active", "new workspaces must precede the title")
 handlers["mouse.clicked"]({item = "aerospace.space.web & chat", button = 0})
 local switched = false
 for _, command in ipairs(commands) do
@@ -66,6 +87,7 @@ assert(#items["aerospace.active"].popup == 0)
 table.remove(workspaces, 2)
 handlers.tick()
 assert(items["aerospace.space.web & chat"] == nil)
+assert(order[#order] == "aerospace.active")
 online = false
 handlers.tick()
 assert(not items["aerospace.space.1"].drawing)

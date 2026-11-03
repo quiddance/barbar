@@ -6,7 +6,7 @@ local known = {}
 local targets = {}
 local active = prefix .. ".active"
 local stream = prefix .. ".event"
-bar.add({ name = active, position = "center", drawing = false })
+bar.add({ name = active, position = position, drawing = false })
 
 local function query(args)
     local command = { bin }
@@ -57,6 +57,14 @@ local function refresh()
     for name in pairs(known) do
         if not seen[name] then bar.remove(name); known[name] = nil; targets[name] = nil end
     end
+    local count, after_workspaces = 0, nil
+    for _, item in ipairs(bar.query().items) do
+        if item.name ~= active then
+            count = count + 1
+            if seen[item.name] then after_workspaces = count + 1 end
+        end
+    end
+    if after_workspaces then bar.move(active, after_workspaces) end
     local focused_ok, focused = pcall(query, { "list-windows", "--focused", "--json" })
     local window = focused_ok and focused[1] or nil
     bar.set(active, { label = window and window["app-name"] or "", drawing = window ~= nil,

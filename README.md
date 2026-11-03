@@ -256,7 +256,7 @@ The renderer uses public AppKit APIs. Some optional integrations need private ma
 
 ## AeroSpace
 
-Enable `source = "builtin:aerospace"` to show workspaces with sorted, deduplicated app names. The plugin highlights the focused workspace, maps workspaces to AppKit displays, and switches workspaces on click. A center item shows the focused app; its right-click menu contains the window title. Workspace names may contain spaces, and the plugin handles empty workspaces and temporary disconnections.
+Enable `source = "builtin:aerospace"` to show workspaces with sorted, deduplicated app names. The plugin highlights the focused workspace, maps workspaces to AppKit displays, and switches workspaces on click. The focused app follows the workspace list in the same group; its right-click menu contains the window title. Workspace names may contain spaces, and the plugin handles empty workspaces and temporary disconnections.
 
 Settings are `command` (default `aerospace`), `prefix` (default `aerospace`), `position` (default `left`), and `hide_empty` (default `false`). Use an absolute executable path for `command` when launching without your shell's PATH.
 

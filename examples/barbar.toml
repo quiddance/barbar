@@ -17,7 +17,7 @@ name = "aerospace"
 source = "builtin:aerospace"
 [plugins.settings]
 hide_empty = false
-show_apps = false # App names stay in the center and each workspace's right-click menu.
+show_apps = false # The focused app follows the workspaces; right-click a workspace for its apps.
 
 [[plugins]]
 name = "cpu"
