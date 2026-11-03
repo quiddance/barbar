@@ -1,5 +1,5 @@
 local name = bar.settings.item or bar.name
-bar.add({name=name, position="right", icon="symbol:clock"})
+bar.add({name=name, position="right", icon="symbol:clock", clickable=true})
 local function update() bar.set(name, {label=os.date(bar.settings.format or "%H:%M")}) end
 bar.on("init", update)
 bar.on("tick", update)

@@ -2,32 +2,36 @@ return function(kind)
     local name = bar.settings.item or bar.name
     local title = kind == "wifi" and "Wi-Fi" or "Bluetooth"
     local power_row, settings_row = name .. ".power", name .. ".settings"
+    local permission_row = name .. ".permission"
     local hovered, visible, scanning, changing = false, false, false, false
-    local powered, can_toggle, control_error
+    local powered, can_toggle, control_error, permission
     local hover_version, revision = 0, 0
     local rows, lines = {}, {}
     local scan
     bar.add({name=name, position="right", icon=kind == "wifi" and "symbol:wifi" or "symbol:antenna.radiowaves.left.and.right",
-        label=title, popup_width=bar.settings.popup_width or 320})
+        label=title, popup_width=bar.settings.popup_width or 320, clickable=true})
 
     local function popup(next_lines)
         if next_lines then lines = next_lines end
         local operations, next_rows = {}, {}
         for _, row in ipairs(rows) do operations[#operations+1] = {command="remove", item=row} end
-        local function add(row, label, icon, color)
+        local function add(row, label, icon, color, clickable)
             next_rows[#next_rows+1] = row
             operations[#operations+1] = {command="add", item={name=row, position="popup", label=label,
-                icon=icon or "", color=color or "@foreground"}}
+                icon=icon or "", color=color or "@foreground", clickable=clickable or false}}
         end
         local label = powered == nil and ("Checking " .. title .. "…") or ("Turn " .. title .. (powered and " off" or " on"))
-        if can_toggle == false then label = title .. " power control unavailable" end
+        if permission == "bluetooth" then label = "Allow Bluetooth access…"
+        elseif can_toggle == false then label = title .. " power control unavailable" end
         if changing then label = "Changing " .. title .. "…" end
-        add(power_row, label, "symbol:power", (changing or can_toggle == false) and "@muted" or "@accent")
+        local actionable = not changing and (permission == "bluetooth" or can_toggle and powered ~= nil)
+        add(power_row, label, "symbol:power", actionable and "@accent" or "@muted", actionable)
+        if permission == "location" then add(permission_row, "Allow Location access…", "symbol:location", "@accent", true) end
         for index, label in ipairs(lines) do
-            if index > 30 then break end
+            if #next_rows >= 31 then break end
             add(name .. ".network." .. index, label)
         end
-        add(settings_row, "Open " .. title .. " settings…")
+        add(settings_row, "Open " .. title .. " settings…", nil, nil, true)
         operations[#operations+1] = {command="set", item=name, patch={popup_items=next_rows, popup_open=visible}}
         bar.batch(operations)
         rows = next_rows
@@ -35,6 +39,7 @@ return function(kind)
 
     local function update(value)
         if not value then return end
+        if kind == "bluetooth" or value.permission or value.networks then permission = value.permission end
         if value.powered ~= nil then powered = value.powered end
         if value.can_toggle ~= nil then can_toggle = value.can_toggle
         elseif can_toggle == nil then can_toggle = value.available ~= false end
@@ -67,7 +72,6 @@ return function(kind)
             local labels = {}
             if value.error then
                 labels[#labels+1] = value.error
-                if value.permission then labels[#labels+1] = "Run: barbar permissions " .. value.permission end
             elseif not powered then labels[#labels+1] = title .. " is turned off"
             else
                 for _, entry in ipairs(value.networks or value.devices or {}) do
@@ -118,6 +122,9 @@ return function(kind)
         if event.item == name or event.item == settings_row then
             close()
             bar.open_settings(kind)
+        elseif visible and permission and (event.item == permission_row or event.item == power_row and permission == "bluetooth") then
+            close()
+            bar.request_permission(permission)
         elseif event.item == power_row and visible and not changing and powered ~= nil and can_toggle then
             local desired = not powered
             changing, control_error = true, nil
@@ -137,9 +144,12 @@ return function(kind)
         end
     end)
     bar.on(kind .. ".changed", function(value)
+        local previous_permission = permission
         if value.powered ~= nil and value.powered ~= powered then revision = revision + 1 end
         update(value)
-        if visible then popup() end
+        if visible then
+            if previous_permission and not permission then scan() else popup() end
+        end
     end)
     if kind == "wifi" then
         bar.on("init", function() update(bar.sensor("wifi")) end)

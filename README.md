@@ -100,6 +100,7 @@ Items have these options:
 | `corner_radius`, `border_color`, `border_width` | Item background styling |
 | `icon_style`, `label_style` | Separate text styles: `color`, `font`, `size`, `y_offset`, `padding`, `max_chars`, `scroll`, `align`, `width` |
 | `image`, `image_size` | A local image path or `media.artwork`; use an absolute path for local images. Images and SF Symbols preserve their proportions inside an `image_size` square, bounded by available item space. |
+| `clickable` | Set `true` for Lua click actions. Passive items have no hover highlight or hand cursor. Native sliders, aliases, and popup/menu owners are interactive automatically. |
 | `value`, `samples`, `graph` | Values in 0..1; graph style has `history` (2..4096, default 256), `color`, `fill_color`, `line_width` |
 | `members` | Bracket members, named directly or selected with `/regex/` |
 | `popup` | Right-click menu entries: strings or tables with `label`, `enabled`, `checked`, and nested `children` |
@@ -165,7 +166,7 @@ Save this as `plugins/custom.lua` beside the config above:
 
 ```lua
 local name = "greeting"
-bar.add({ name = name, label = bar.settings.greeting, position = "left" })
+bar.add({ name = name, label = bar.settings.greeting, position = "left", clickable = true })
 
 bar.on("tick", function()
     -- Arguments go directly to the process; use a shell explicitly if you need one.
@@ -197,6 +198,7 @@ end)
 | `bar.observe(notification, event)` | Forward a distributed macOS notification as `{notification=..., info=...}`. |
 | `bar.set_volume(value)` | Set output volume in 0..1 on supported audio devices. |
 | `bar.permissions()` | Read Accessibility, Screen Recording, Bluetooth, and Location permission status without prompting. |
+| `bar.request_permission("bluetooth" or "location")` | Show macOS's access request after a user click. The user approves access in the system dialog. |
 | `bar.async(callback)` | Start a cancellable background Lua coroutine; up to 32 active jobs per plugin, 15-second deadlines. |
 | `bar.sample(kind, argument)` | Await native `disc`, `wifi`, or `bluetooth` sampling away from the UI thread. |
 | `bar.set_radio_power(kind, enabled)` | Await Wi-Fi/Bluetooth power control; `enabled` must be a boolean. Returns confirmed state, or throws on failure. |
@@ -254,7 +256,7 @@ Use `barbar permissions` to inspect access. Explicit requests are `barbar permis
 
 The ordinary bar does not need Accessibility or Screen Recording. Window observation and alias clicks use Accessibility; alias capture needs Screen Recording. Wi-Fi scanning uses [CoreWLAN](https://developer.apple.com/documentation/corewlan/cwinterface/scanfornetworks%28withname%3Aincludehidden%3A%29); network names may require Location access, without requesting coordinates. Bluetooth reads [paired devices](https://developer.apple.com/documentation/iobluetooth/iobluetoothdevice) and scans BLE advertisements only when already authorized. Missing access produces an explanatory hover row; ordinary startup does not request these permissions.
 
-Hover Wi-Fi or Bluetooth and click **Turn … on/off** in its panel. The panel stays open while you move into its controls. Clicking the bar widget still opens settings, and the panel has a separate settings button. Pending requests ignore duplicate clicks; a failed request reports an error and keeps the confirmed power state.
+Hover Wi-Fi or Bluetooth and click **Turn … on/off** in its panel. If access is missing, use **Allow Bluetooth access** or **Allow Location access**, then approve the macOS dialog. The panel stays open while you move into its controls. Clicking the bar widget still opens settings, and the panel has a separate settings button. Pending controls and informational rows have no hover highlight; a failed request reports an error and keeps the confirmed power state.
 
 The renderer uses public AppKit APIs. Some optional integrations need private macOS APIs: Mission Control Space enumeration uses SkyLight, brightness uses DisplayServices, system-wide media data uses MediaRemote, and Bluetooth power uses optional IOBluetooth preference functions. Their availability can change between macOS releases. Plugins should handle unavailable data. Aliases use ScreenCaptureKit for capture and forward clicks only when permission allows.
 

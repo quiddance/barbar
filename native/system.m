@@ -115,6 +115,9 @@ static NSMutableDictionary *radioState(NSString *kind) {
         CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
         return [@{@"available":bb_bool(interface != nil), @"powered":bb_bool(interface.powerOn), @"can_toggle":bb_bool(interface != nil), @"ssid":interface.ssid ?: NSNull.null} mutableCopy];
     }
+    if (CBManager.authorization != CBManagerAuthorizationAllowedAlways) {
+        return [@{@"available":@NO, @"can_toggle":@NO, @"permission":@"bluetooth", @"error":@"Allow Bluetooth access to show devices and control power"} mutableCopy];
+    }
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         // Optional private API; Bluetooth exposes no public power setter on macOS.
@@ -128,16 +131,15 @@ static NSMutableDictionary *radioState(NSString *kind) {
 }
 
 static NSDictionary *setRadioPower(NSString *kind, BOOL enabled) {
-    static dispatch_queue_t wifiControl, bluetoothControl;
+    static dispatch_queue_t wifiControl;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         wifiControl = dispatch_queue_create("io.barbar.wifi.power", DISPATCH_QUEUE_SERIAL);
-        bluetoothControl = dispatch_queue_create("io.barbar.bluetooth.power", DISPATCH_QUEUE_SERIAL);
     });
     __block NSMutableDictionary *state;
-    dispatch_sync([kind isEqual:@"wifi"] ? wifiControl : bluetoothControl, ^{
+    void (^change)(void) = ^{
         state = radioState(kind);
-        if (![state[@"available"] boolValue]) { state[@"error"] = @"Radio is unavailable"; return; }
+        if (![state[@"available"] boolValue]) { if (!state[@"error"]) state[@"error"] = @"Radio is unavailable"; return; }
         if ([state[@"powered"] boolValue] == enabled) return;
         if (![state[@"can_toggle"] boolValue]) { state[@"error"] = @"Power control is unavailable on this macOS version"; return; }
         if ([kind isEqual:@"wifi"]) {
@@ -154,7 +156,9 @@ static NSDictionary *setRadioPower(NSString *kind, BOOL enabled) {
             [NSThread sleepForTimeInterval:0.05];
         } while (deadline.timeIntervalSinceNow > 0);
         if ([state[@"powered"] boolValue] != enabled) state[@"error"] = @"macOS did not apply the power change; check permissions in System Settings";
-    });
+    };
+    // Bluetooth helpers have one operation and initialize legacy APIs on their main thread.
+    if ([kind isEqual:@"wifi"]) dispatch_sync(wifiControl, change); else change();
     bb_emit([kind stringByAppendingString:@".changed"], state);
     return state;
 }

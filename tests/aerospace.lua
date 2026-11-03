@@ -61,6 +61,7 @@ handlers.init()
 assert(#watched == 1)
 assert(items["aerospace.space.1"].display == 2)
 assert(items["aerospace.space.1"].highlight)
+assert(items["aerospace.space.1"].clickable)
 assert(items["aerospace.space.1"].label == "Safari · Terminal")
 assert(not items["aerospace.space.empty"].drawing)
 assert(items["aerospace.active"].label == "Terminal")
@@ -75,7 +76,7 @@ handlers["mouse.clicked"]({item = "aerospace.space.web & chat", button = 0})
 local switched = false
 for _, command in ipairs(commands) do
     if command[2] == "workspace" then
-        assert(command[3] == "--" and command[4] == "web & chat" and #command == 4)
+        assert(command[3] == "web & chat" and #command == 3)
         switched = true
     end
 end

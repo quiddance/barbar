@@ -22,6 +22,12 @@ with tempfile.TemporaryDirectory(prefix="barbar-test-") as directory:
     script.write_text("""
 bar.add({name='sensor', label='ready'})
 bar.on('test', function(e) bar.set('sensor', {label=e.text}) end)
+bar.on('bluetooth.probe', function()
+    local value=bar.sample('bluetooth','status')
+    assert(type(value.can_toggle)=='boolean')
+    assert(type(value.powered)=='boolean' or value.permission=='bluetooth')
+    bar.set('sensor',{label='Bluetooth helper ready'})
+end)
 """)
     valid = """
 [[items]]
@@ -44,6 +50,11 @@ source='sensor.lua'
             assert time.monotonic() < deadline, "startup timed out"
             time.sleep(0.02)
         cli("-c", str(config), "run", "--headless", ok=False)
+        cli("emit", "bluetooth.probe")
+        deadline = time.monotonic() + 10
+        while cli("query")["items"][1]["label"] != "Bluetooth helper ready":
+            assert time.monotonic() < deadline, "Bluetooth helper did not return to the daemon"
+            time.sleep(0.03)
         cli("set", "base", '{"label":"updated"}')
         cli("set", "base", '{"label":"lost","width":-1}', ok=False)
         assert cli("query")["items"][0]["label"] == "updated"

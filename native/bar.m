@@ -156,10 +156,12 @@ static double ease(double progress, NSString *easing) {
 
 @implementation BBAccessible
 - (BOOL)isAccessibilitySelectorAllowed:(SEL)selector {
+    if (selector == @selector(accessibilityPerformPress)) return [self.item[@"clickable"] boolValue];
     if (selector == @selector(accessibilityPerformIncrement) || selector == @selector(accessibilityPerformDecrement)) return [self.item[@"kind"] isEqual:@"slider"];
     return [super isAccessibilitySelectorAllowed:selector];
 }
 - (BOOL)accessibilityPerformPress {
+    if (![self.item[@"clickable"] boolValue]) return NO;
     [self.owner click:self.item event:nil rect:NSZeroRect];
     return YES;
 }
@@ -346,10 +348,10 @@ static double ease(double progress, NSString *easing) {
                 a.owner = self;
                 a.item = item;
                 a.accessibilityParent = self;
-                a.accessibilityRole = [item[@"kind"] isEqual:@"slider"] ? NSAccessibilitySliderRole : NSAccessibilityButtonRole;
+                a.accessibilityRole = [item[@"kind"] isEqual:@"slider"] ? NSAccessibilitySliderRole : [item[@"clickable"] boolValue] ? NSAccessibilityButtonRole : NSAccessibilityStaticTextRole;
                 a.accessibilityEnabled = YES;
                 a.accessibilityLabel = [self text:item];
-                a.accessibilityValue = [item[@"kind"] isEqual:@"slider"] ? item[@"value"] : [item[@"highlight"] boolValue] ? @"selected" : @"";
+                a.accessibilityValue = [item[@"kind"] isEqual:@"slider"] ? item[@"value"] : ![item[@"clickable"] boolValue] ? [self text:item] : [item[@"highlight"] boolValue] ? @"selected" : @"";
                 if ([item[@"kind"] isEqual:@"slider"]) { a.accessibilityMinValue = @0; a.accessibilityMaxValue = @1; }
                 a.accessibilityFrame = [self.window convertRectToScreen:[self convertRect:rect toView:nil]];
                 [self.accessible addObject:a];
@@ -370,6 +372,7 @@ static double ease(double progress, NSString *easing) {
         if (([item[@"label_style"][@"scroll"] boolValue] && labelWidth > available - iconWidth - 6) || ([item[@"icon_style"][@"scroll"] boolValue] && iconWidth > available)) self.scrolling = YES;
     }
     [self updateFrameTimer];
+    [self.window invalidateCursorRectsForView:self];
     [self setNeedsDisplay:YES];
 }
 - (void)updateFrameTimer {
@@ -412,7 +415,7 @@ static double ease(double progress, NSString *easing) {
         NSRectClip(rect);
         CGContextSetAlpha(NSGraphicsContext.currentContext.CGContext, [item[@"opacity"] doubleValue]);
         BOOL highlight = [item[@"highlight"] boolValue];
-        BOOL hover = [item[@"name"] isEqual:self.hovered];
+        BOOL hover = [item[@"clickable"] boolValue] && [item[@"name"] isEqual:self.hovered];
         if (highlight || hover || [item[@"background"] isKindOfClass:NSString.class] || [item[@"border_width"] doubleValue] > 0) {
             NSColor *bg = color(highlight ? item[@"highlight_background"] : hover ? item[@"hover_color"] : item[@"background"]);
             itemBackground(item, rect, bg);
@@ -498,6 +501,7 @@ static double ease(double progress, NSString *easing) {
     return nil;
 }
 - (void)click:(NSDictionary *)item event:(NSEvent *)event rect:(NSRect)rect {
+    if (![item[@"clickable"] boolValue]) return;
     NSUInteger button = event ? event.buttonNumber : 0;
     if (button == 0 && [item[@"kind"] isEqual:@"alias"]) bb_alias_click(item[@"name"]);
     if (button == 1 && [item[@"popup_items"] count]) emit(@"popup.toggled", @{@"item":item[@"name"], @"display":@(self.screenIndex)});
@@ -547,6 +551,12 @@ static double ease(double progress, NSString *easing) {
 - (void)scrollWheel:(NSEvent *)event {
     NSDictionary *entry = [self hit:event];
     if (entry) emit(@"mouse.scrolled", @{@"item":entry[@"item"][@"name"], @"delta":@(event.scrollingDeltaY), @"display":@(self.screenIndex)});
+}
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    for (NSDictionary *entry in self.layout) if ([entry[@"item"][@"clickable"] boolValue]) {
+        [self addCursorRect:[entry[@"rect"] rectValue] cursor:[entry[@"item"][@"kind"] isEqual:@"slider"] ? NSCursor.resizeLeftRightCursor : NSCursor.pointingHandCursor];
+    }
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];

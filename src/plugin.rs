@@ -436,6 +436,17 @@ pub async fn run(
             lua.to_value(&crate::native::permissions("").map_err(mlua::Error::external)?)
         })?,
     )?;
+    bar.set(
+        "request_permission",
+        lua.create_function(|lua, kind: String| {
+            if !["bluetooth", "location"].contains(&kind.as_str()) {
+                return Err(mlua::Error::runtime(
+                    "permission must be bluetooth or location",
+                ));
+            }
+            lua.to_value(&crate::native::permissions(&kind).map_err(mlua::Error::external)?)
+        })?,
+    )?;
     let s = state.clone();
     bar.set(
         "query",
@@ -597,6 +608,7 @@ mod tests {
             assert(not pcall(bar.set_radio_power, 'bluetooth', 0))
             assert(not pcall(bar.set_radio_power, 'ethernet', false))
             assert(not pcall(bar.sleep, 60001))
+            assert(not pcall(bar.request_permission, 'camera'))
             bar.sleep(1)
             bar.add({name='checked',label='ok'})
         "#;
@@ -628,7 +640,7 @@ mod tests {
         let state = State::new(&Config::default());
         let source = r#"
             local sdk = require('barbar')
-            sdk.add({name='button', label='ready'})
+            sdk.add({name='button', label='ready', clickable=true})
             sdk.on('mouse.entered', function()
                 sdk.async(function() sdk.exec({'/bin/sleep','0.2'}); sdk.set('button',{label='finished'}) end)
             end)

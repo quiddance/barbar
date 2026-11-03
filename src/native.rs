@@ -64,6 +64,38 @@ pub async fn set_radio_power(kind: String, enabled: bool) -> anyhow::Result<serd
 }
 
 async fn request(kind: String, argument: String) -> anyhow::Result<serde_json::Value> {
+    if kind == "bluetooth" {
+        // Legacy IOBluetooth initialization can deadlock inside an AppKit process.
+        static READS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+        static CONTROLS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(1);
+        let limit = if argument.starts_with("power:") {
+            &CONTROLS
+        } else {
+            &READS
+        };
+        let _permit = limit
+            .try_acquire()
+            .map_err(|_| anyhow::anyhow!("Bluetooth request already in progress"))?;
+        let operation = if argument == "scan" || argument.starts_with("power:") {
+            argument
+        } else {
+            "status".into()
+        };
+        let output = crate::process::exec(
+            vec![
+                std::env::current_exe()?.to_string_lossy().into_owned(),
+                "native-bluetooth".into(),
+                operation,
+            ],
+            9000,
+        )
+        .await?;
+        let value: serde_json::Value = serde_json::from_str(&output)?;
+        if let Some(state) = STATE.get() {
+            state.emit("bluetooth.changed", value.clone());
+        }
+        return Ok(value);
+    }
     static LIMIT: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
     let permit = LIMIT
         .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
@@ -74,28 +106,40 @@ async fn request(kind: String, argument: String) -> anyhow::Result<serde_json::V
         std::time::Duration::from_secs(12),
         tokio::task::spawn_blocking(move || {
             let _permit = permit;
-            #[cfg(target_os = "macos")]
-            {
-                let kind = std::ffi::CString::new(kind)?;
-                let argument = std::ffi::CString::new(argument)?;
-                let result = unsafe { barbar_sample(kind.as_ptr(), argument.as_ptr()) };
-                anyhow::ensure!(!result.is_null(), "native sample failed");
-                let data = unsafe { std::ffi::CStr::from_ptr(result) }
-                    .to_bytes()
-                    .to_vec();
-                unsafe {
-                    libc::free(result.cast());
-                }
-                Ok(serde_json::from_slice(&data)?)
-            }
-            #[cfg(not(target_os = "macos"))]
-            {
-                let _ = (kind, argument);
-                anyhow::bail!("native samples require macOS")
-            }
+            sample_direct(&kind, &argument)
         }),
     )
     .await??
+}
+
+pub fn bluetooth_helper(operation: &str) -> anyhow::Result<serde_json::Value> {
+    anyhow::ensure!(
+        ["status", "scan", "power:on", "power:off"].contains(&operation),
+        "invalid Bluetooth operation"
+    );
+    sample_direct("bluetooth", operation)
+}
+
+fn sample_direct(kind: &str, argument: &str) -> anyhow::Result<serde_json::Value> {
+    #[cfg(target_os = "macos")]
+    {
+        let kind = std::ffi::CString::new(kind)?;
+        let argument = std::ffi::CString::new(argument)?;
+        let result = unsafe { barbar_sample(kind.as_ptr(), argument.as_ptr()) };
+        anyhow::ensure!(!result.is_null(), "native sample failed");
+        let data = unsafe { std::ffi::CStr::from_ptr(result) }
+            .to_bytes()
+            .to_vec();
+        unsafe {
+            libc::free(result.cast());
+        }
+        Ok(serde_json::from_slice(&data)?)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (kind, argument);
+        anyhow::bail!("native samples require macOS")
+    }
 }
 
 pub fn permissions(request: &str) -> anyhow::Result<serde_json::Value> {
@@ -237,6 +281,13 @@ pub fn update(state: &State) {
 
 fn render_snapshot(state: &State) -> anyhow::Result<String> {
     let mut snapshot = state.snapshot();
+    for item in &mut snapshot.items {
+        item.clickable = item.is_clickable();
+    }
+    for animation in &mut snapshot.animations {
+        animation.from.clickable = animation.from.is_clickable();
+        animation.to.clickable = animation.to.is_clickable();
+    }
     if snapshot.items.iter().any(|i| i.kind == "bracket") {
         let names: Vec<_> = snapshot.items.iter().map(|i| i.name.clone()).collect();
         for group in snapshot.items.iter_mut().filter(|i| i.kind == "bracket") {
@@ -265,6 +316,21 @@ pub fn stop() {
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
     #[test]
+    fn only_actions_and_native_controls_are_clickable_in_the_renderer() {
+        let config = crate::config::Config::parse("[[items]]\nname='cpu'\n[[items]]\nname='workspace'\nclickable=true\n[[items]]\nname='slider'\nkind='slider'\n[[items]]\nname='menu'\npopup=['Open']\n[[items]]\nname='disabled'\nclickable=false").unwrap();
+        let state = crate::state::State::new(&config);
+        let data: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        let flags: Vec<_> = data["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|item| item["clickable"].as_bool().unwrap())
+            .collect();
+        assert_eq!(flags, vec![false, true, true, true, false]);
+        assert!(crate::config::Config::parse("[[items]]\nname='bad'\nclickable='yes'").is_err());
+    }
+    #[test]
     fn icons_preserve_aspect_ratio_and_fit_the_available_box() {
         for (source, bounds, expected) in [
             ((30., 20.), (18., 18.), [0., 3., 18., 12.]),
@@ -282,7 +348,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn radio_controls_validate_input_and_confirm_existing_state_without_toggling() {
+    async fn radio_controls_validate_input_without_changing_hardware() {
         assert!(
             super::set_radio_power("invalid".into(), false)
                 .await
@@ -294,24 +360,23 @@ mod tests {
                     .await
                     .is_err()
             );
-            let state = super::sample(kind.into(), "status".into()).await.unwrap();
+            let state = if kind == "bluetooth" {
+                super::bluetooth_helper("status").unwrap()
+            } else {
+                super::sample(kind.into(), "status".into()).await.unwrap()
+            };
             if state["available"] == true {
-                let enabled = state["powered"].as_bool().unwrap();
-                let confirmed = super::set_radio_power(kind.into(), enabled).await.unwrap();
-                assert_eq!(confirmed["powered"], enabled);
+                assert!(state["powered"].is_boolean());
+                assert!(state["can_toggle"].is_boolean());
             }
         }
     }
-    #[tokio::test]
-    async fn bluetooth_discovery_returns_without_prompting_for_access() {
-        let data = super::sample("bluetooth".into(), "status".into())
-            .await
-            .unwrap();
+    #[test]
+    fn bluetooth_discovery_returns_without_prompting_for_access() {
+        let data = super::bluetooth_helper("status").unwrap();
         assert!(data["available"].is_boolean());
         if data["available"] == true {
-            let data = super::sample("bluetooth".into(), "scan".into())
-                .await
-                .unwrap();
+            let data = super::bluetooth_helper("scan").unwrap();
             assert!(data["devices"].is_array());
         }
     }

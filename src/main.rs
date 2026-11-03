@@ -26,6 +26,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    #[command(hide = true)]
+    NativeBluetooth {
+        #[arg(value_parser=["status", "scan", "power:on", "power:off"])]
+        operation: String,
+    },
     /// Start the native bar (or run the same core without windows).
     Run {
         #[arg(long)]
@@ -226,6 +231,10 @@ fn main() -> Result<()> {
     let service_config = cli.config.clone();
     let config_path = config_path(cli.config);
     let command = cli.command.unwrap_or(Command::Run { headless: false });
+    if let Command::NativeBluetooth { operation } = command {
+        println!("{}", native::bluetooth_helper(&operation)?);
+        return Ok(());
+    }
     if let Command::Service { action } = command {
         return service::run(action, service_config);
     }
@@ -243,7 +252,7 @@ fn main() -> Result<()> {
         return Ok(());
     }
     if let Command::Permissions { request } = command {
-        let data = if request.is_some() && ipc::socket_path()?.exists() {
+        let data = if ipc::socket_path()?.exists() {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?

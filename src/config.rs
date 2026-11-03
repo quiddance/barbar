@@ -127,6 +127,7 @@ pub struct Item {
     pub highlight_color: String,
     pub highlight_background: String,
     pub drawing: bool,
+    pub clickable: bool,
     pub width: f64,
     pub display: u32,
     pub value: f64,
@@ -169,6 +170,7 @@ impl Default for Item {
             highlight_color: crate::theme::default_color("accent"),
             highlight_background: crate::theme::default_color("selection"),
             drawing: true,
+            clickable: false,
             width: 0.,
             display: 0,
             value: 0.,
@@ -316,6 +318,13 @@ pub fn color(s: &str) -> bool {
 }
 
 impl Item {
+    pub fn is_clickable(&self) -> bool {
+        self.clickable
+            || matches!(self.kind.as_str(), "slider" | "alias")
+            || !self.popup.is_empty()
+            || !self.popup_items.is_empty()
+    }
+
     pub fn validate(&self) -> Result<()> {
         ensure!(
             !self.name.is_empty() && self.name.len() <= 256,

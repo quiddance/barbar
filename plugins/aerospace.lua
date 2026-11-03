@@ -42,7 +42,7 @@ local function refresh()
         local focused = workspace["workspace-is-focused"] == true or workspace["workspace-is-focused"] == "true"
         local visible = workspace["workspace-is-visible"] == true or workspace["workspace-is-visible"] == "true"
         if not known[name] then
-            bar.add({ name = name, position = position })
+            bar.add({ name = name, position = position, clickable = true })
             known[name] = true
         end
         bar.set(name, {
@@ -90,7 +90,7 @@ bar.on("windows.changed", refresh)
 bar.on("system.woke", refresh)
 bar.on("mouse.clicked", function(event)
     if targets[event.item] and event.button == 0 then
-        bar.exec({ bin, "workspace", "--", targets[event.item] })
+        bar.exec({ bin, "workspace", targets[event.item] })
         refresh()
     end
 end)

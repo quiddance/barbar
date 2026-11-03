@@ -11,7 +11,7 @@
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSBluetoothAlwaysUsageDescription</key><string>Show paired and nearby Bluetooth devices when you hover over the Bluetooth widget.</string>
+    <key>NSBluetoothAlwaysUsageDescription</key><string>Show Bluetooth devices and let you turn Bluetooth on or off from the bar.</string>
     <key>NSLocationUsageDescription</key><string>Read nearby Wi-Fi network names for the Wi-Fi widget. Barbar does not request or store your coordinates.</string>
     <key>NSLocationWhenInUseUsageDescription</key><string>Read nearby Wi-Fi network names for the Wi-Fi widget. Barbar does not request or store your coordinates.</string>
 </dict>

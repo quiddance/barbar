@@ -7,7 +7,9 @@ for _, arg in ipairs(settings.command) do
     command[#command + 1] = arg
 end
 if command[1]:find("/") and command[1]:sub(1, 1) ~= "/" then command[1] = bar.config_dir .. "/" .. command[1] end
-bar.add({name=name, position=settings.position or "right", icon=settings.icon or ""})
+local clickable = false
+for _, event in ipairs(settings.events or {}) do if event == "mouse.clicked" and not settings.stream then clickable = true end end
+bar.add({name=name, position=settings.position or "right", icon=settings.icon or "", clickable=clickable})
 local function apply(output)
     if settings.json then bar.set(name, bar.json(output))
     else bar.set(name, {label=output:gsub("%s+$", "")}) end
