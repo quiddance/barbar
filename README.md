@@ -99,7 +99,7 @@ Items have these options:
 | `width`, `display`, `padding_left`, `padding_right`, `y_offset` | Size and placement; width 0 is automatic, display 0 means all displays |
 | `corner_radius`, `border_color`, `border_width` | Item background styling |
 | `icon_style`, `label_style` | Separate text styles: `color`, `font`, `size`, `y_offset`, `padding`, `max_chars`, `scroll`, `align`, `width` |
-| `image`, `image_size` | A local image path or `media.artwork`; use an absolute path for local images |
+| `image`, `image_size` | A local image path or `media.artwork`; use an absolute path for local images. Images and SF Symbols preserve their proportions inside an `image_size` square, bounded by available item space. |
 | `value`, `samples`, `graph` | Values in 0..1; graph style has `history` (2..4096, default 256), `color`, `fill_color`, `line_width` |
 | `members` | Bracket members, named directly or selected with `/regex/` |
 | `popup` | Right-click menu entries: strings or tables with `label`, `enabled`, `checked`, and nested `children` |
@@ -199,6 +199,8 @@ end)
 | `bar.permissions()` | Read Accessibility, Screen Recording, Bluetooth, and Location permission status without prompting. |
 | `bar.async(callback)` | Start a cancellable background Lua coroutine; up to 32 active jobs per plugin, 15-second deadlines. |
 | `bar.sample(kind, argument)` | Await native `disc`, `wifi`, or `bluetooth` sampling away from the UI thread. |
+| `bar.set_radio_power(kind, enabled)` | Await Wi-Fi/Bluetooth power control; `enabled` must be a boolean. Returns confirmed state, or throws on failure. |
+| `bar.sleep(milliseconds)` | Yield for 0..60000ms without spawning a process; useful for hover dismissal and async jobs. |
 | `bar.open_settings("wifi" or "bluetooth")` | Open the selected System Settings page. |
 | `bar.open_app(name)` | Open/focus an app by name, bundle identifier, or app path. |
 | `bar.exec(argv, timeout_ms)` | Await a command; default 3000ms; throws on failure, timeout, or output over 1MiB per stream. |
@@ -231,8 +233,8 @@ Native detectors publish `cpu.changed`, `memory.changed`, `input_source.changed`
 | `builtin:cpu` | Mach CPU sampling every second; settings: `item`, `graph`. Reports aggregate and per-core percentages. |
 | `builtin:memory` | Native memory sampling every second; settings: `item`, `graph`, `format="bytes"` or percentage default. Reclaimable inactive/speculative/free pages are excluded from used memory. |
 | `builtin:disc` | Volume usage, with `builtin:disk` alias; settings: `item`, `path` (default `/`), `format="free"` or percentage default. Default interval 10 seconds. |
-| `builtin:wifi` | Link changes, hover network scan, click Wi-Fi settings; settings: `item`, `popup_width`. Network names can require Location access. |
-| `builtin:bluetooth` | Paired/connected devices and nearby BLE devices on hover; click Bluetooth settings. Settings: `item`, `popup_width`; status refresh defaults to 15 seconds. No pairing or connections are initiated. |
+| `builtin:wifi` | Link changes, hover network scan and on/off control, click Wi-Fi settings; settings: `item`, `popup_width`. Network names can require Location access. |
+| `builtin:bluetooth` | Paired/connected devices, nearby BLE devices, and on/off control in the hover panel; click Bluetooth settings. Settings: `item`, `popup_width`; status refresh defaults to 15 seconds. No pairing or connections are initiated. |
 | `builtin:input_source` | Reacts to input source notifications; settings: `item`, `full_name`, `labels` (source ID to label). No keystroke capture or Input Monitoring permission. |
 | `builtin:time` | `os.date` format, default `%H:%M`, 1-second interval; click the selected calendar app. |
 | `builtin:date` | Default `%a %d %b`, 60-second interval; settings: `item`, `format`, `calendar_app`, shared with time. |
@@ -252,7 +254,9 @@ Use `barbar permissions` to inspect access. Explicit requests are `barbar permis
 
 The ordinary bar does not need Accessibility or Screen Recording. Window observation and alias clicks use Accessibility; alias capture needs Screen Recording. Wi-Fi scanning uses [CoreWLAN](https://developer.apple.com/documentation/corewlan/cwinterface/scanfornetworks%28withname%3Aincludehidden%3A%29); network names may require Location access, without requesting coordinates. Bluetooth reads [paired devices](https://developer.apple.com/documentation/iobluetooth/iobluetoothdevice) and scans BLE advertisements only when already authorized. Missing access produces an explanatory hover row; ordinary startup does not request these permissions.
 
-The renderer uses public AppKit APIs. Some optional integrations need private macOS APIs: Mission Control Space enumeration uses SkyLight, brightness uses DisplayServices, and system-wide media data uses MediaRemote. Their availability can change between macOS releases. Plugins should handle unavailable data. Aliases use ScreenCaptureKit for capture and forward clicks only when permission allows.
+Hover Wi-Fi or Bluetooth and click **Turn … on/off** in its panel. The panel stays open while you move into its controls. Clicking the bar widget still opens settings, and the panel has a separate settings button. Pending requests ignore duplicate clicks; a failed request reports an error and keeps the confirmed power state.
+
+The renderer uses public AppKit APIs. Some optional integrations need private macOS APIs: Mission Control Space enumeration uses SkyLight, brightness uses DisplayServices, system-wide media data uses MediaRemote, and Bluetooth power uses optional IOBluetooth preference functions. Their availability can change between macOS releases. Plugins should handle unavailable data. Aliases use ScreenCaptureKit for capture and forward clicks only when permission allows.
 
 ## AeroSpace
 

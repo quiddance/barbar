@@ -7,6 +7,7 @@
 #import <IOBluetooth/IOBluetooth.h>
 #import <mach/mach.h>
 #import <sys/mount.h>
+#import <dlfcn.h>
 
 static dispatch_queue_t metricsQueue;
 static NSMutableArray<dispatch_source_t> *metricTimers;
@@ -105,8 +106,67 @@ void bb_system_stop(void) {
 }
 @end
 
+static int (*bluetoothAvailable)(void);
+static int (*bluetoothPower)(void);
+static void (*setBluetoothPower)(int);
+
+static NSMutableDictionary *radioState(NSString *kind) {
+    if ([kind isEqual:@"wifi"]) {
+        CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
+        return [@{@"available":bb_bool(interface != nil), @"powered":bb_bool(interface.powerOn), @"can_toggle":bb_bool(interface != nil), @"ssid":interface.ssid ?: NSNull.null} mutableCopy];
+    }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // Optional private API; Bluetooth exposes no public power setter on macOS.
+        bluetoothAvailable = dlsym(RTLD_DEFAULT, "IOBluetoothPreferencesAvailable");
+        bluetoothPower = dlsym(RTLD_DEFAULT, "IOBluetoothPreferenceGetControllerPowerState");
+        setBluetoothPower = dlsym(RTLD_DEFAULT, "IOBluetoothPreferenceSetControllerPowerState");
+    });
+    BOOL available = bluetoothAvailable ? bluetoothAvailable() != 0 : IOBluetoothHostController.defaultController != nil;
+    BOOL powered = available && (bluetoothPower ? bluetoothPower() == 1 : IOBluetoothHostController.defaultController.powerState == kBluetoothHCIPowerStateON);
+    return [@{@"available":bb_bool(available), @"powered":bb_bool(powered), @"can_toggle":bb_bool(available && bluetoothPower && setBluetoothPower)} mutableCopy];
+}
+
+static NSDictionary *setRadioPower(NSString *kind, BOOL enabled) {
+    static dispatch_queue_t wifiControl, bluetoothControl;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        wifiControl = dispatch_queue_create("io.barbar.wifi.power", DISPATCH_QUEUE_SERIAL);
+        bluetoothControl = dispatch_queue_create("io.barbar.bluetooth.power", DISPATCH_QUEUE_SERIAL);
+    });
+    __block NSMutableDictionary *state;
+    dispatch_sync([kind isEqual:@"wifi"] ? wifiControl : bluetoothControl, ^{
+        state = radioState(kind);
+        if (![state[@"available"] boolValue]) { state[@"error"] = @"Radio is unavailable"; return; }
+        if ([state[@"powered"] boolValue] == enabled) return;
+        if (![state[@"can_toggle"] boolValue]) { state[@"error"] = @"Power control is unavailable on this macOS version"; return; }
+        if ([kind isEqual:@"wifi"]) {
+            NSError *error = nil;
+            if (![CWWiFiClient.sharedWiFiClient.interface setPower:enabled error:&error]) {
+                state[@"error"] = error.localizedDescription ?: @"macOS refused to change Wi-Fi power";
+                return;
+            }
+        } else setBluetoothPower(enabled ? 1 : 0);
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+        do {
+            state = radioState(kind);
+            if ([state[@"powered"] boolValue] == enabled) break;
+            [NSThread sleepForTimeInterval:0.05];
+        } while (deadline.timeIntervalSinceNow > 0);
+        if ([state[@"powered"] boolValue] != enabled) state[@"error"] = @"macOS did not apply the power change; check permissions in System Settings";
+    });
+    bb_emit([kind stringByAppendingString:@".changed"], state);
+    return state;
+}
+
 static NSDictionary *bluetooth(BOOL scan) {
-    if (CBManager.authorization != CBManagerAuthorizationAllowedAlways) return @{@"available":@NO, @"devices":@[], @"permission":@"bluetooth", @"error":@"Allow Bluetooth access to show devices"};
+    NSMutableDictionary *state = radioState(@"bluetooth");
+    state[@"devices"] = @[];
+    if (![state[@"available"] boolValue] || ![state[@"powered"] boolValue]) return state;
+    if (CBManager.authorization != CBManagerAuthorizationAllowedAlways) {
+        state[@"permission"] = @"bluetooth"; state[@"error"] = @"Allow Bluetooth access to show devices";
+        return state;
+    }
     NSMutableDictionary *devices = [NSMutableDictionary new];
     for (IOBluetoothDevice *device in IOBluetoothDevice.pairedDevices) {
         if (devices.count >= 128) break;
@@ -130,15 +190,20 @@ static NSDictionary *bluetooth(BOOL scan) {
     }]) {
         if (![names containsObject:device[@"name"]]) { [result addObject:device]; [names addObject:device[@"name"]]; }
     }
-    return @{@"available":@YES, @"powered":bb_bool(IOBluetoothHostController.defaultController.powerState == kBluetoothHCIPowerStateON), @"devices":result};
+    [state addEntriesFromDictionary:radioState(@"bluetooth")];
+    state[@"devices"] = result;
+    return state;
 }
 
 static NSDictionary *wifiNetworks(void) {
     CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
-    if (!interface || !interface.powerOn) return @{@"available":bb_bool(interface != nil), @"powered":@NO, @"networks":@[]};
+    NSMutableDictionary *state = radioState(@"wifi");
+    state[@"networks"] = @[];
+    if (!interface || !interface.powerOn) return state;
     NSError *error;
     NSSet<CWNetwork *> *networks = [interface scanForNetworksWithName:nil error:&error];
-    if (error) return @{@"available":@NO, @"networks":@[], @"error":error.localizedDescription};
+    [state addEntriesFromDictionary:radioState(@"wifi")];
+    if (error) { state[@"error"] = error.localizedDescription; return state; }
     NSMutableDictionary *byName = [NSMutableDictionary new];
     for (CWNetwork *network in networks) if (network.ssid.length) {
         NSDictionary *previous = byName[network.ssid];
@@ -146,15 +211,18 @@ static NSDictionary *wifiNetworks(void) {
     }
     NSArray *result = [byName.allValues sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"rssi"] compare:a[@"rssi"]]; }];
     if (result.count > 64) result = [result subarrayWithRange:NSMakeRange(0, 64)];
-    if (networks.count && !result.count) return @{@"available":@NO, @"powered":@YES, @"networks":@[], @"permission":@"location", @"error":@"Allow Location access to show network names"};
-    return @{@"available":@YES, @"powered":@YES, @"ssid":interface.ssid ?: NSNull.null, @"networks":result};
+    if (networks.count && !result.count) { state[@"permission"] = @"location"; state[@"error"] = @"Allow Location access to show network names"; }
+    state[@"networks"] = result;
+    return state;
 }
 
 char *barbar_sample(const char *kind, const char *argument) {
     @autoreleasepool {
         NSString *name = [NSString stringWithUTF8String:kind];
         NSDictionary *result;
-        if ([name isEqual:@"wifi"]) result = wifiNetworks();
+        BOOL radio = [name isEqual:@"wifi"] || [name isEqual:@"bluetooth"];
+        if (radio && (!strcmp(argument, "power:on") || !strcmp(argument, "power:off"))) result = setRadioPower(name, !strcmp(argument, "power:on"));
+        else if ([name isEqual:@"wifi"]) result = !strcmp(argument, "status") ? radioState(name) : wifiNetworks();
         else if ([name isEqual:@"bluetooth"]) result = bluetooth(strcmp(argument, "scan") == 0);
         else if ([name isEqual:@"disc"]) {
             struct statfs stats;

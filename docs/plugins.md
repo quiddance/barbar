@@ -57,13 +57,22 @@ Native sampling:
 | `bar.sensor("input_source")`, `input_source.changed` | `id`, localized `name`, language code. Notification-based, without capturing input. |
 | `bar.sensor("wifi")`, `wifi.changed` | `available`, `powered`, optional `ssid`, interface. Changes use CoreWLAN notifications. |
 | `bar.sample("disc", "/")` | Async filesystem capacity: available, total/used/available_bytes, percent; failure includes error. |
-| `bar.sample("wifi")` | Async network scan: available/powered, optional ssid, `networks` containing ssid, RSSI dBm, secure, connected. |
-| `bar.sample("bluetooth", "status")` | Authorized paired devices with name, id, paired, connected; available/powered flags. |
+| `bar.sample("wifi", "status")` | Read available/powered/can_toggle and optional ssid without scanning. |
+| `bar.sample("wifi")` | Async network scan: available/powered/can_toggle, optional ssid, `networks` containing ssid, RSSI dBm, secure, connected. |
+| `bar.sample("bluetooth", "status")` | Available/powered/can_toggle and authorized paired devices with name, id, paired, connected. Missing discovery permission does not hide the adapter's power state. |
 | `bar.sample("bluetooth", "scan")` | Adds nearby named BLE advertisements after a bounded three-second discovery. It never pairs or connects. |
+| `bar.set_radio_power("wifi" or "bluetooth", enabled)` | Async adapter power control. Requires a boolean; returns confirmed available/powered/can_toggle, or throws on failure/timeout. |
+| `bar.sleep(milliseconds)` | Async delay, 0..60000ms, without a subprocess. Callback/job deadlines still apply. |
 
 Use `bar.async` for slow requests so click/exit handlers can run while work is pending. Handle errors with `pcall`. Check hover state before opening a panel after an async result. Background jobs are aborted when the plugin is replaced or unloaded; native calls already in progress finish behind a four-request global limit. A native request times out after 12 seconds, and its slot remains occupied until that underlying call finishes.
 
 `bar.open_settings("wifi")` and `bar.open_settings("bluetooth")` open the matching macOS settings page. `bar.open_app("com.apple.iCal")` opens or focuses an app. `bar.calendar_app` is the shared config selection; time/date plugins let `settings.calendar_app` override it. `bar.permissions()` reports boolean grants plus numeric `bluetooth_status`/`location_status` enums, without prompting. Permission requests are explicit CLI actions and require a native UI session when sent to the daemon.
+
+The official radio panels put an on/off action above discovery results and a settings action below them. They stay open while crossing the gap and moving between panel rows, with a 250ms dismissal grace period. Power requests run in background jobs; duplicate clicks are ignored, stale discovery results cannot undo a confirmed power state, and failed requests remain visible. Handle `popup.closed` to prevent late async results reopening a dismissed panel.
+
+Wi-Fi power uses public CoreWLAN APIs. Bluetooth power uses dynamically resolved `IOBluetoothPreferenceGetControllerPowerState`/`IOBluetoothPreferenceSetControllerPowerState`, also used by [blueutil](https://github.com/toy/blueutil/blob/main/blueutil.m). These are private APIs; `can_toggle=false` disables the action if the required functions are unavailable. Power changes are serialized per adapter and checked against its reported state. `bar.sample` rejects power commands; mutations use the explicit control API.
+
+Icons and images fit within their square `image_size` slot with their original aspect ratio. Slots shrink uniformly if the row has less space. SF Symbols keep their native outline, without the image corner clipping applied to raster/app icons. Alias captures also preserve their proportions inside the item bounds.
 
 `bar.theme.palette` contains resolved colors. Use `@role` in color properties so a theme controls all widgets, hover panels, graphs, and selected states. Theme `[item]` values apply automatically to `bar.add`. Reading `bar.theme` during initialization is safe: changing a theme reloads plugins with the new palette.
 

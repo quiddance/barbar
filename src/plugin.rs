@@ -231,6 +231,33 @@ pub async fn run(
         )?,
     )?;
     bar.set(
+        "set_radio_power",
+        lua.create_async_function(|lua, (kind, enabled): (String, Value)| async move {
+            let Value::Boolean(enabled) = enabled else {
+                return Err(mlua::Error::runtime("enabled must be a boolean"));
+            };
+            let value = crate::native::set_radio_power(kind, enabled)
+                .await
+                .map_err(mlua::Error::external)?;
+            lua.to_value_with(
+                &value,
+                mlua::SerializeOptions::new()
+                    .serialize_none_to_null(false)
+                    .serialize_unit_to_null(false),
+            )
+        })?,
+    )?;
+    bar.set(
+        "sleep",
+        lua.create_async_function(|_, milliseconds: u64| async move {
+            if milliseconds > 60_000 {
+                return Err(mlua::Error::runtime("sleep must be 0..60000ms"));
+            }
+            tokio::time::sleep(Duration::from_millis(milliseconds)).await;
+            Ok(())
+        })?,
+    )?;
+    bar.set(
         "open_settings",
         lua.create_async_function(|_, name: String| async move {
             let url = match name.as_str() {
@@ -560,6 +587,28 @@ pub async fn run(
 mod tests {
     use super::*;
     use crate::config::Config;
+
+    #[tokio::test]
+    async fn radio_controls_require_booleans_and_sleep_rejects_excessive_delays() {
+        let state = State::new(&Config::default());
+        let mut changes = state.changed.subscribe();
+        let source = r#"
+            assert(not pcall(bar.set_radio_power, 'wifi', 'off'))
+            assert(not pcall(bar.set_radio_power, 'bluetooth', 0))
+            assert(not pcall(bar.set_radio_power, 'ethernet', false))
+            assert(not pcall(bar.sleep, 60001))
+            bar.sleep(1)
+            bar.add({name='checked',label='ok'})
+        "#;
+        let task = tokio::spawn(run(plugin(), source.into(), state.clone(), None));
+        timeout(Duration::from_secs(1), changes.changed())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(state.snapshot().items[0].label, "ok");
+        task.abort();
+        let _ = task.await;
+    }
 
     #[test]
     fn official_plugins_handle_metrics_input_clicks_hover_and_late_scans() {

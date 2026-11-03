@@ -35,7 +35,7 @@ Here, "implemented" means a code path exists. It does not imply that every relat
 | Window lifecycle and title detection | Accessibility observers and window metadata implemented independently of a WM | Permission recovery and app-specific notification behavior |
 | Power, audio, network, Wi-Fi | Native detectors implemented; battery and volume plugins bundled | Audio device changes, SSID access restrictions, and hardware checks |
 | Official system widgets | CPU, memory, disc/disk, Wi-Fi, Bluetooth, input source, time/date, battery, volume, and media | Native CPU/memory/disc/input values checked on Apple Silicon; consent/recovery and more device checks remain |
-| Wi-Fi/Bluetooth interactions | Async hover discovery, guarded late results, click to settings; paired devices and nearby BLE advertisements | Wi-Fi names need Location access on this test host; permission grant/recovery not exercised |
+| Wi-Fi/Bluetooth interactions | Async hover discovery and power toggles, guarded late results, click to settings; paired devices and nearby BLE advertisements | Real radio-off transitions and permission grant/recovery not exercised; Bluetooth control uses optional private APIs |
 | Shared themes | XDG themes directory, inherited appearance defaults, palette tokens, alpha references, default/light themes | User-specific themes and more display/contrast testing |
 | Brightness and media | Optional DisplayServices and MediaRemote integrations; Music/Spotify media fallbacks | Recheck private APIs on macOS releases and handle unavailable data |
 | Distributed notifications | Generic Lua/config subscriptions implemented | Check notification payloads for each integration |

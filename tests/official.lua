@@ -1,13 +1,15 @@
 local items, handlers, jobs, actions = {}, {}, {}, {}
+local powers, power_calls, fail_power, sample_override
 local sensors = {
     cpu={available=true, percent=25}, memory={available=true, percent=50, used=8589934592},
     input_source={id="layout", name="English", language="en"}, wifi={powered=true, ssid="Home"},
 }
 local function load_plugin(name, settings)
-    items, handlers, jobs = {}, {}, {}
+    items, handlers, jobs, actions = {}, {}, {}, {}
+    powers, power_calls, fail_power, sample_override = {wifi=true,bluetooth=true}, {}, false, nil
     bar = {
         name=name, settings=settings or {}, calendar_app="com.apple.iCal",
-        add=function(item) assert(not items[item.name]); items[item.name]=item end,
+        add=function(item) assert(not items[item.name]); assert(item.color == nil or type(item.color) == "string"); items[item.name]=item end,
         set=function(name, patch) for key,value in pairs(patch) do items[name][key]=value end end,
         push=function(name,value) items[name].value=value end,
         batch=function(operations)
@@ -20,18 +22,31 @@ local function load_plugin(name, settings)
         on=function(event,fn) handlers[event]=fn end,
         sensor=function(name) return sensors[name] end,
         async=function(fn) jobs[#jobs+1]=fn end,
+        sleep=function() end,
+        set_radio_power=function(kind, enabled)
+            power_calls[#power_calls+1] = {kind=kind,enabled=enabled}
+            if fail_power then error("permission denied") end
+            powers[kind] = enabled
+            return {available=true,powered=enabled,can_toggle=true,ssid="Cached network name"}
+        end,
         open_settings=function(name) actions[#actions+1]=name end,
         open_app=function(name) actions[#actions+1]=name end,
         log=function() end,
         sample=function(kind)
+            if sample_override then return sample_override end
             if kind == "disc" then return {available=true,percent=40,available_bytes=107374182400} end
-            if kind == "wifi" then return {available=true,powered=true,ssid="Home",networks={{ssid="Home",rssi=-42,connected=true},{ssid="Cafe",rssi=-60}}} end
-            return {available=true,powered=true,devices={{name="Keyboard",paired=true,connected=true},{name="Headphones",paired=false}}}
+            if kind == "wifi" then return {available=true,can_toggle=true,powered=powers.wifi,ssid=powers.wifi and "Home" or nil,networks={{ssid="Home",rssi=-42,connected=true},{ssid="Cafe",rssi=-60}}} end
+            return {available=true,can_toggle=true,powered=powers.bluetooth,devices={{name="Keyboard",paired=true,connected=true},{name="Headphones",paired=false}}}
         end,
     }
     require=function(name) assert(name == "radio"); return assert(load(SOURCES.radio))() end
     assert(load(SOURCES[name]))()
     if handlers.init then handlers.init() end
+end
+local function run_job(index)
+    local job = table.remove(jobs, index or 1)
+    assert(job, "no pending job")
+    job()
 end
 load_plugin("cpu", {graph=true}); assert(items.cpu.label == "25%" and items.cpu.value == 0.25)
 handlers["cpu.changed"]({available=true,percent=75}); assert(items.cpu.value == 0.75)
@@ -48,15 +63,52 @@ for _,name in ipairs({"time","date"}) do
 end
 for _,kind in ipairs({"wifi","bluetooth"}) do
     load_plugin(kind)
+    if kind == "bluetooth" then run_job() end
     handlers["mouse.entered"]({item=kind,display=2})
     assert(items[kind].popup_display == 2)
-    assert(items[kind].popup_open and #items[kind].popup_items == 1)
+    assert(items[kind].popup_open and #items[kind].popup_items == 3)
     handlers["mouse.clicked"]({item=kind,button=0}); assert(actions[#actions] == kind)
-    handlers["mouse.exited"]({item=kind}); assert(not items[kind].popup_open)
-    local pending=jobs[#jobs]; pending(); assert(not items[kind].popup_open, "late scan reopened popup")
-    handlers["mouse.entered"]({item=kind}); jobs[#jobs]()
+    assert(not items[kind].popup_open)
+    run_job(); assert(not items[kind].popup_open, "late scan reopened popup")
+    handlers["mouse.entered"]({item=kind}); run_job()
     assert(items[kind].popup_open and #items[kind].popup_items == 4)
     local row=items[items[kind].popup_items[2]]
     assert(row.label:find(kind == "wifi" and "Home" or "Keyboard",1,true))
+    local power = kind .. ".power"
     handlers["mouse.exited"]({item=kind})
+    assert(items[kind].popup_open, "popup must allow crossing the gap")
+    handlers["mouse.entered"]({item=power}); run_job()
+    assert(items[kind].popup_open, "entering controls must cancel dismissal")
+    handlers["mouse.clicked"]({item=power,button=0})
+    handlers["mouse.clicked"]({item=power,button=0})
+    assert(#jobs == 1, "duplicate clicks must not queue another power request")
+    run_job(); assert(powers[kind] == false and power_calls[1].enabled == false)
+    assert(items[kind].label:find("off",1,true), "a cached network name must not hide the off state")
+    run_job(); assert(items[kind].label:find("off",1,true))
+    assert(items[power].label:find(" on",1,true))
+    handlers["mouse.clicked"]({item=power,button=0}); run_job(); run_job()
+    assert(powers[kind] and power_calls[2].enabled)
+    fail_power = true
+    handlers["mouse.clicked"]({item=power,button=0}); run_job()
+    assert(powers[kind], "a failed power change must not fake the new state")
+    assert(items[kind .. ".network.1"].label:find("permission denied",1,true))
+    handlers["mouse.clicked"]({item=kind .. ".settings",button=0})
+    assert(actions[#actions] == kind and not items[kind].popup_open)
+
+    load_plugin(kind)
+    if kind == "bluetooth" then run_job() end
+    handlers["mouse.entered"]({item=kind})
+    handlers["mouse.clicked"]({item=power,button=0})
+    run_job(2) -- Complete the control request before the old discovery request.
+    sample_override = {available=true,powered=true,can_toggle=true,networks={},devices={}}
+    run_job()
+    assert(items[kind].label:find("off",1,true), "stale discovery must not undo the confirmed power state")
+    sample_override = nil
+    run_job()
+    handlers[kind .. ".changed"]({available=true,powered=false,can_toggle=false})
+    handlers["mouse.clicked"]({item=power,button=0})
+    assert(#power_calls == 1, "unsupported controls must not send power requests")
+    handlers["mouse.exited"]({item=kind}); run_job()
+    assert(not items[kind].popup_open)
+    handlers["popup.closed"]({item=kind})
 end

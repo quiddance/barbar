@@ -1,48 +1,74 @@
 return function(kind)
     local name = bar.settings.item or bar.name
-    local hovered, scanning = false, false
-    local rows = {}
     local title = kind == "wifi" and "Wi-Fi" or "Bluetooth"
+    local power_row, settings_row = name .. ".power", name .. ".settings"
+    local hovered, visible, scanning, changing = false, false, false, false
+    local powered, can_toggle, control_error
+    local hover_version, revision = 0, 0
+    local rows, lines = {}, {}
+    local scan
     bar.add({name=name, position="right", icon=kind == "wifi" and "symbol:wifi" or "symbol:antenna.radiowaves.left.and.right",
         label=title, popup_width=bar.settings.popup_width or 320})
-    local function popup(labels)
+
+    local function popup(next_lines)
+        if next_lines then lines = next_lines end
         local operations, next_rows = {}, {}
-        for _, row in ipairs(rows) do table.insert(operations, {command="remove", item=row}) end
-        for index, label in ipairs(labels) do
-            if index > 32 then break end
-            local row = name .. ".network." .. index
+        for _, row in ipairs(rows) do operations[#operations+1] = {command="remove", item=row} end
+        local function add(row, label, icon, color)
             next_rows[#next_rows+1] = row
-            operations[#operations+1] = {command="add", item={name=row, position="popup", label=label}}
+            operations[#operations+1] = {command="add", item={name=row, position="popup", label=label,
+                icon=icon or "", color=color or "@foreground"}}
         end
-        operations[#operations+1] = {command="set", item=name, patch={popup_items=next_rows, popup_open=hovered}}
+        local label = powered == nil and ("Checking " .. title .. "…") or ("Turn " .. title .. (powered and " off" or " on"))
+        if can_toggle == false then label = title .. " power control unavailable" end
+        if changing then label = "Changing " .. title .. "…" end
+        add(power_row, label, "symbol:power", (changing or can_toggle == false) and "@muted" or "@accent")
+        for index, label in ipairs(lines) do
+            if index > 30 then break end
+            add(name .. ".network." .. index, label)
+        end
+        add(settings_row, "Open " .. title .. " settings…")
+        operations[#operations+1] = {command="set", item=name, patch={popup_items=next_rows, popup_open=visible}}
         bar.batch(operations)
         rows = next_rows
     end
+
     local function update(value)
         if not value then return end
+        if value.powered ~= nil then powered = value.powered end
+        if value.can_toggle ~= nil then can_toggle = value.can_toggle
+        elseif can_toggle == nil then can_toggle = value.available ~= false end
         if kind == "wifi" then
-            bar.set(name, {label=value.ssid or (value.powered and "Wi-Fi" or "Wi-Fi off"), color=value.powered and "@foreground" or "@muted"})
+            bar.set(name, {label=powered and (value.ssid or "Wi-Fi") or "Wi-Fi off",
+                icon=powered and "symbol:wifi" or "symbol:wifi.slash", color=powered and "@foreground" or "@muted"})
         else
             local connected = 0
             for _, device in ipairs(value.devices or {}) do if device.connected then connected = connected + 1 end end
-            bar.set(name, {label=connected > 0 and tostring(connected) or title, color=value.available and value.powered and "@foreground" or "@muted"})
+            bar.set(name, {label=powered == false and "Bluetooth off" or connected > 0 and tostring(connected) or title,
+                color=powered and "@foreground" or "@muted"})
         end
     end
-    local function scan()
-        if scanning then bar.set(name, {popup_open=true}); return end
+
+    scan = function()
+        if scanning or changing then popup(); return end
         scanning = true
+        local request = revision
         popup({kind == "wifi" and "Scanning networks…" or "Discovering devices…"})
         bar.async(function()
             local ok, value = pcall(bar.sample, kind, "scan")
             scanning = false
-            if not hovered then return end
+            if not visible then return end
+            if request ~= revision then
+                if not control_error then scan() end
+                return
+            end
             if not ok then popup({"Could not scan: " .. tostring(value)}); return end
             update(value)
-            local labels = {title}
+            local labels = {}
             if value.error then
                 labels[#labels+1] = value.error
                 if value.permission then labels[#labels+1] = "Run: barbar permissions " .. value.permission end
-            elseif not value.powered then labels[#labels+1] = title .. " is turned off"
+            elseif not powered then labels[#labels+1] = title .. " is turned off"
             else
                 for _, entry in ipairs(value.networks or value.devices or {}) do
                     if #labels >= 30 then break end
@@ -52,34 +78,80 @@ return function(kind)
                     elseif entry.paired then label = label .. " · paired" end
                     labels[#labels+1] = label
                 end
-                if #labels == 1 then labels[#labels+1] = "No networks or devices found" end
+                if #labels == 0 then labels[#labels+1] = "No networks or devices found" end
             end
-            labels[#labels+1] = "Click the widget to open " .. title .. " settings"
             popup(labels)
         end)
     end
+
+    local function close()
+        visible, hovered = false, false
+        hover_version = hover_version + 1
+        bar.set(name, {popup_open=false})
+    end
+    local function owns(item)
+        return item and (item == name or item:sub(1, #name + 1) == name .. ".")
+    end
     bar.on("mouse.entered", function(event)
-        if event.item ~= name then return end
-        hovered = true
-        bar.set(name, {popup_display=event.display or 0})
-        scan()
+        if not owns(event.item) or (event.item ~= name and not visible) then return end
+        local was_visible = visible
+        hovered, visible = true, true
+        hover_version = hover_version + 1
+        if event.item == name then
+            bar.set(name, {popup_display=event.display or 0})
+            if not was_visible then control_error = nil; scan() else popup() end
+        end
     end)
     bar.on("mouse.exited", function(event)
-        if event.item ~= name then return end
+        if not owns(event.item) then return end
         hovered = false
-        bar.set(name, {popup_open=false})
+        hover_version = hover_version + 1
+        local version = hover_version
+        bar.async(function()
+            bar.sleep(250)
+            if version == hover_version and not hovered then close() end
+        end)
     end)
+    bar.on("popup.closed", function(event) if event.item == name then close() end end)
     bar.on("mouse.clicked", function(event)
-        if event.item == name and event.button == 0 then bar.open_settings(kind) end
+        if event.button ~= 0 then return end
+        if event.item == name or event.item == settings_row then
+            close()
+            bar.open_settings(kind)
+        elseif event.item == power_row and visible and not changing and powered ~= nil and can_toggle then
+            local desired = not powered
+            changing, control_error = true, nil
+            revision = revision + 1
+            popup()
+            bar.async(function()
+                local ok, value = pcall(bar.set_radio_power, kind, desired)
+                changing = false
+                if ok then
+                    update(value)
+                    if visible then scan() end
+                else
+                    control_error = tostring(value)
+                    if visible then popup({"Power change failed: " .. control_error}) end
+                end
+            end)
+        end
+    end)
+    bar.on(kind .. ".changed", function(value)
+        if value.powered ~= nil and value.powered ~= powered then revision = revision + 1 end
+        update(value)
+        if visible then popup() end
     end)
     if kind == "wifi" then
         bar.on("init", function() update(bar.sensor("wifi")) end)
-        bar.on("wifi.changed", update)
     else
         local function refresh()
             bar.async(function()
+                local request = revision
                 local ok, value = pcall(bar.sample, "bluetooth", "status")
-                if ok then update(value) end
+                if ok and not changing and request == revision then
+                    update(value)
+                    if visible then popup() end
+                end
             end)
         end
         bar.on("init", refresh)

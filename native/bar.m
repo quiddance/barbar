@@ -15,6 +15,20 @@ void bb_emit(NSString *name, NSDictionary *data) {
 
 static BOOL imageIcon(NSString *icon) { return [icon hasPrefix:@"app:"] || [icon hasPrefix:@"symbol:"]; }
 
+void barbar_image_fit(double sourceWidth, double sourceHeight, double width, double height, double *result) {
+    for (int i = 0; i < 4; i++) result[i] = 0;
+    if (!isfinite(sourceWidth) || !isfinite(sourceHeight) || !isfinite(width) || !isfinite(height) || sourceWidth <= 0 || sourceHeight <= 0 || width <= 0 || height <= 0) return;
+    double scale = MIN(width / sourceWidth, height / sourceHeight);
+    result[2] = sourceWidth * scale; result[3] = sourceHeight * scale;
+    result[0] = (width - result[2]) / 2; result[1] = (height - result[3]) / 2;
+}
+
+static NSRect imageFit(NSImage *image, NSRect bounds) {
+    double fit[4];
+    barbar_image_fit(image.size.width, image.size.height, bounds.size.width, bounds.size.height, fit);
+    return NSMakeRect(bounds.origin.x + fit[0], bounds.origin.y + fit[1], fit[2], fit[3]);
+}
+
 static NSColor *color(NSString *hex) {
     if (![hex isKindOfClass:NSString.class] || hex.length < 7) return NSColor.clearColor;
     unsigned long long value = 0;
@@ -130,6 +144,7 @@ static double ease(double progress, NSString *easing) {
 @property NSMutableArray *accessible;
 @property NSString *hovered;
 @property NSArray *popupItems;
+@property NSString *popupOwner;
 @property NSTimer *frameTimer;
 @property BOOL scrolling;
 @property NSDictionary *targetSnapshot;
@@ -408,7 +423,7 @@ static double ease(double progress, NSString *easing) {
         textRect.size.width = MAX(0, textRect.size.width - [item[@"padding_left"] doubleValue] - [item[@"padding_right"] doubleValue]);
         if ([item[@"kind"] isEqual:@"alias"]) {
             NSImage *image = bb_alias_image(item[@"name"]);
-            if (image) [image drawInRect:textRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+            if (image) [image drawInRect:imageFit(image, textRect) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
             else drawText(@"?", item[@"label_style"], bar, fg, textRect);
             [NSGraphicsContext restoreGraphicsState]; continue;
         }
@@ -456,11 +471,11 @@ static double ease(double progress, NSString *easing) {
                 if (image) self.images[key] = image;
             }
             if ([key hasPrefix:@"symbol:"]) image = [image imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[fg]]];
-            CGFloat size = [item[@"image_size"] doubleValue];
+            CGFloat size = MIN([item[@"image_size"] doubleValue], MIN(textRect.size.width, textRect.size.height));
             [NSGraphicsContext saveGraphicsState];
             NSRect imageRect = NSMakeRect(textRect.origin.x, NSMidY(rect) - size / 2, size, size);
-            [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:[item[@"corner_radius"] doubleValue] yRadius:[item[@"corner_radius"] doubleValue]] addClip];
-            if (image) [image drawInRect:imageRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+            if (![key hasPrefix:@"symbol:"]) [[NSBezierPath bezierPathWithRoundedRect:imageRect xRadius:[item[@"corner_radius"] doubleValue] yRadius:[item[@"corner_radius"] doubleValue]] addClip];
+            if (image) [image drawInRect:imageFit(image, imageRect) fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
             [NSGraphicsContext restoreGraphicsState];
             textRect.origin.x += size + 6; textRect.size.width = MAX(0, textRect.size.width - size - 6);
         }
@@ -540,7 +555,7 @@ static double ease(double progress, NSString *easing) {
 }
 - (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
 - (void)mouseMoved:(NSEvent *)event {
-    NSString *name = [self hit:event][@"item"][@"name"];
+    NSString *name = [self hit:event][@"item"][@"name"] ?: self.popupOwner;
     if (![name isEqual:self.hovered]) {
         if (self.hovered) emit(@"mouse.exited", @{@"item":self.hovered, @"display":@(self.screenIndex)});
         self.hovered = name;
@@ -728,7 +743,7 @@ static void material(NSPanel *panel, BOOL blurred, CGFloat radius) {
             [panel setFrame:NSMakeRect(x, y, width, height) display:NO];
             material(panel, [effectiveBar[@"blur"] boolValue], [effectiveBar[@"corner_radius"] doubleValue]);
             BBView *view = content(panel);
-            view.popupItems = item[@"popup_items"]; view.screen = parentView.screen; view.screenIndex = parentView.screenIndex;
+            view.popupItems = item[@"popup_items"]; view.popupOwner = name; view.screen = parentView.screen; view.screenIndex = parentView.screenIndex;
             view.layer.cornerRadius = [effectiveBar[@"corner_radius"] doubleValue]; view.layer.masksToBounds = YES;
             [view setTarget:parentView.targetSnapshot]; [panel orderFrontRegardless];
         }

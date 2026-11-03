@@ -14,6 +14,14 @@ unsafe extern "C" {
     fn barbar_stop();
     fn barbar_watch_paths(json: *const std::ffi::c_char);
     fn barbar_set_volume(value: f64) -> i32;
+    #[cfg(test)]
+    fn barbar_image_fit(
+        source_width: f64,
+        source_height: f64,
+        width: f64,
+        height: f64,
+        result: *mut f64,
+    );
     fn barbar_permissions(request: *const std::ffi::c_char) -> *mut std::ffi::c_char;
     fn barbar_sample(
         kind: *const std::ffi::c_char,
@@ -30,6 +38,32 @@ pub async fn sample(kind: String, argument: String) -> anyhow::Result<serde_json
         argument.len() <= 4096 && !argument.contains('\0'),
         "invalid sample argument"
     );
+    anyhow::ensure!(
+        kind == "disc" || !argument.starts_with("power:"),
+        "use set_radio_power to change radio power"
+    );
+    request(kind, argument).await
+}
+
+pub async fn set_radio_power(kind: String, enabled: bool) -> anyhow::Result<serde_json::Value> {
+    anyhow::ensure!(
+        ["wifi", "bluetooth"].contains(&kind.as_str()),
+        "unknown radio"
+    );
+    let value = request(kind, if enabled { "power:on" } else { "power:off" }.into()).await?;
+    anyhow::ensure!(
+        value["error"].is_null(),
+        "{}",
+        value["error"].as_str().unwrap_or("power change failed")
+    );
+    anyhow::ensure!(
+        value["available"] == true && value["powered"].as_bool() == Some(enabled),
+        "radio power change was not confirmed"
+    );
+    Ok(value)
+}
+
+async fn request(kind: String, argument: String) -> anyhow::Result<serde_json::Value> {
     static LIMIT: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
     let permit = LIMIT
         .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
@@ -230,6 +264,44 @@ pub fn stop() {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+    #[test]
+    fn icons_preserve_aspect_ratio_and_fit_the_available_box() {
+        for (source, bounds, expected) in [
+            ((30., 20.), (18., 18.), [0., 3., 18., 12.]),
+            ((20., 40.), (18., 18.), [4.5, 0., 9., 18.]),
+            ((18., 18.), (8., 14.), [0., 3., 8., 8.]),
+            ((0., 20.), (18., 18.), [0.; 4]),
+            ((f64::NAN, 20.), (18., 18.), [0.; 4]),
+        ] {
+            let mut rect = [0.; 4];
+            unsafe {
+                super::barbar_image_fit(source.0, source.1, bounds.0, bounds.1, rect.as_mut_ptr());
+            }
+            assert_eq!(rect, expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn radio_controls_validate_input_and_confirm_existing_state_without_toggling() {
+        assert!(
+            super::set_radio_power("invalid".into(), false)
+                .await
+                .is_err()
+        );
+        for kind in ["wifi", "bluetooth"] {
+            assert!(
+                super::sample(kind.into(), "power:off".into())
+                    .await
+                    .is_err()
+            );
+            let state = super::sample(kind.into(), "status".into()).await.unwrap();
+            if state["available"] == true {
+                let enabled = state["powered"].as_bool().unwrap();
+                let confirmed = super::set_radio_power(kind.into(), enabled).await.unwrap();
+                assert_eq!(confirmed["powered"], enabled);
+            }
+        }
+    }
     #[tokio::test]
     async fn bluetooth_discovery_returns_without_prompting_for_access() {
         let data = super::sample("bluetooth".into(), "status".into())
