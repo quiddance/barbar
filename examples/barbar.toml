@@ -1,8 +1,10 @@
-# Save to ~/.config/barbar/barbar.toml. All keys are optional except names/sources.
+# Defaults to $XDG_CONFIG_HOME/barbar, or ~/.config/barbar.
+auto_reload = true
+theme = "default" # themes/default.toml; also bundled: light
+calendar_app = "com.apple.iCal" # App name, path, or bundle identifier.
+
 [bar]
 height = 32
-background = "#181b24ee"
-accent = "#a6b8fa"
 displays = "all"
 
 [[items]]
@@ -13,16 +15,42 @@ label = "barbar"
 [[plugins]]
 name = "aerospace"
 source = "builtin:aerospace"
-interval_ms = 10000 # Reconcile missed events and reconnects; focus updates use the stream.
 [plugins.settings]
 hide_empty = false
+show_apps = false # App names stay in the center and each workspace's right-click menu.
+
+[[plugins]]
+name = "cpu"
+source = "builtin:cpu"
+
+[[plugins]]
+name = "memory"
+source = "builtin:memory"
+
+[[plugins]]
+name = "disc"
+source = "builtin:disc"
+
+[[plugins]]
+name = "wifi"
+source = "builtin:wifi"
+
+[[plugins]]
+name = "bluetooth"
+source = "builtin:bluetooth"
+
+[[plugins]]
+name = "input_source"
+source = "builtin:input_source"
 
 [[plugins]]
 name = "battery"
 source = "builtin:battery"
-interval_ms = 60000
 
 [[plugins]]
-name = "clock"
-source = "builtin:clock"
-interval_ms = 1000
+name = "date"
+source = "builtin:date"
+
+[[plugins]]
+name = "time"
+source = "builtin:time"

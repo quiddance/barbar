@@ -1,36 +1,58 @@
 # Architecture
 
-The Rust executable owns config, state, plugin lifetimes, process supervision, and a private Unix socket. A small Objective-C bridge owns AppKit windows, drawing, accessibility elements, mouse input, and workspace notifications. AppKit always runs on the process's main thread. There is no webview, JavaScript runtime, polling render loop, or per-item shell invocation for text changes.
+Rust owns config, item state, plugin lifetimes, subprocesses, and a private Unix socket. The Objective-C bridge owns AppKit windows, drawing, accessibility elements, input, and native notifications. AppKit runs on the main thread. Static items redraw when state changes; a frame timer runs only for active interpolation or scrolling text. Barbar has no webview or JavaScript runtime.
 
-## Data flow
+## From config to pixels
 
-1. Config is parsed with strict Serde schemas. External Lua is read relative to that config; official Lua plugins are embedded in the binary. Syntax validation precedes startup/reload.
-2. Each plugin runs an independent Lua 5.4 VM in a Tokio task. The runtime has two worker threads. Lua instruction hooks apply globally to the async coroutines and yield cooperatively, allowing deadlines and cancellation to take effect even for tight loops.
-3. Sensors await argument-array commands. Detectors keep long-lived line readers. Tokio drains stdout/stderr concurrently. Commands use process groups, null stdin, output bounds, and kill-on-drop supervision.
-4. Native notifications, mouse events, detectors, CLI commands, and Lua publish to a bounded broadcast bus. Plugins receive independent cursors; lag triggers reconciliation rather than unbounded allocation.
-5. Item changes validate a candidate before replacing state. Identical mutations do not notify the renderer. A watch channel coalesces pending redraw requests; a short 8ms collection window combines bursts.
-6. Only the latest snapshot crosses the FFI boundary as owned JSON. AppKit dispatches updates to its main queue. Items are laid out in logical points, excluding the notch, then drawn with Core Graphics/AppKit. Native panels join Spaces and support fullscreen auxiliary windows.
+1. TOML selects a theme under the XDG config directory. The loader merges theme appearance defaults under explicit settings, resolves color tokens, then validates strict Serde schemas. External Lua sources resolve from the config directory or its `plugins/` directory. Official sources have editable local overrides and embedded fallbacks. Startup and reload compile every plugin before running it.
+2. Each plugin runs a Lua 5.4 VM in its own Tokio task. The runtime has two worker threads. Pure Lua modules load through a restricted `require`; no C module loader is exposed. Instruction hooks yield from async coroutines so deadlines and cancellation can interrupt tight loops. `bar.async` runs bounded background jobs inside a VM without holding up its ordinary event callbacks.
+3. Commands receive argument arrays. Tokio drains stdout and stderr concurrently, with output limits, null stdin, process groups, and kill-on-drop cleanup. Persistent process detectors read lines and reconnect after failures.
+4. Native notifications, input, process detectors, the CLI, and Lua publish to a bounded broadcast bus. Each plugin has its own receiver. Falling behind produces a `resync` event. Native sensor events also update a cache that Lua and the CLI can query.
+5. Mutations validate a candidate snapshot before replacing state. Nested style patches merge, selectors can match multiple items, and a batch commits only if every operation succeeds. Identical mutations do not request a redraw. A watch channel and an 8ms collection window combine bursts.
+6. The renderer receives the latest snapshot as owned JSON. AppKit applies it on the main queue, lays out items in points, excludes the notch, and draws through Core Graphics and AppKit. Panels can join all Spaces and appear alongside fullscreen windows. Per-display overrides adjust the shared bar config.
 
-The core has no references to AeroSpace commands or workspace models. `plugins/aerospace.lua` uses the same APIs available to a local plugin. Its only assumptions are upstream CLI capabilities and JSON fields. The command argument vector keeps workspace names out of a shell.
+The core has no AeroSpace commands or workspace model. `plugins/aerospace.lua` uses the same item, event, and process APIs as a local plugin. Workspace names stay in argument arrays instead of passing through a shell.
 
-## Lifecycle
+## Native integrations
 
-An advisory lock enforces one daemon per user. A socket lives under `/tmp/barbar-<uid>/`, in a directory checked for ownership, symlinks, and mode 0700. IPC requests are at most 64KiB, have a ten-second deadline, and at most sixteen simultaneous connections. The interface supports querying, item mutations, graph samples, custom events, reload, and quit.
+`native/bar.m` handles bar panels, overflow, text and image drawing, nested menus, popup panels, interpolation, and input. It exposes item labels and slider values to accessibility clients. Reduce Motion disables interpolation, content crossfades, and text scrolling.
 
-Reload validates the TOML, external files, and Lua syntax before replacing the current config. It aborts and awaits old plugin tasks before resetting model state, and explicitly clears Lua callbacks to avoid reference cycles. Detectors are aborted by the plugin's resource guard. Runtime plugin errors are isolated and logged; plugin initialization is not rollback-safe for external side effects.
+`native/sensors.m` handles IOKit power notifications, CoreAudio volume, network changes, CoreWLAN events, distributed notifications, and directory watching. Detectors start when requested in config, through `bar.sensor`, or through a native sensor event subscription. Headless mode does not start native detectors.
 
-SIGINT, SIGTERM, and `barbar quit` close the native event loop, stop the runtime, and remove the socket. A stale socket from a crash is removed only after obtaining the daemon lock. The lock file and private directory can remain safely.
+`native/system.m` samples CPU and memory with Mach APIs on a GCD metrics queue. CPU samples establish a delta baseline and release Mach-allocated processor arrays after every sample. Input source changes use Carbon TIS notifications, without keyboard capture. Filesystem capacity and Wi-Fi/Bluetooth discovery run through Tokio blocking workers behind a four-request limit, away from AppKit and plugin event callbacks. Bluetooth discovery combines paired devices with named BLE advertisements during a bounded scan. Missing authorization returns a readable result without requesting access at startup.
 
-## Performance boundaries
+`native/desktop.m` observes windows through Accessibility and window metadata, enumerates Mission Control Spaces, reads brightness, and captures aliases through ScreenCaptureKit. Space enumeration uses optional SkyLight functions; brightness uses optional DisplayServices functions. Alias capture needs Screen Recording permission, and forwarding a click needs Accessibility permission. These permissions are queried without prompting unless the user explicitly requests them through the CLI.
 
-This design removes process startup from normal item mutations and keeps slow commands off the render thread. It does not establish that Barbar is faster than SketchyBar. A comparison must include the same items, update frequencies, WM events, physical displays, and steady-state memory/CPU measurements.
+`native/media.m` loads optional MediaRemote functions for now-playing metadata and artwork. The bundled media plugin also listens for Music and Spotify distributed notifications. Space, brightness, and media integrations depend on private macOS APIs; callers must handle unavailable data and recheck support after macOS upgrades.
 
-Current deliberate limits:
+## Startup, reload, and shutdown
 
-- The state model clones the item list for transactional updates and serializes a full snapshot for rendering. This is simple and bounded at 512 items, but should be replaced with validated deltas if profiling shows it dominates realistic workloads.
-- Lua callbacks within a plugin run sequentially. High-volume sources may overrun the 128-event queue; plugins must handle `resync` and re-read their source of truth.
-- AeroSpace queries currently spawn its CLI. This avoids binding the plugin to an undocumented/older socket protocol. A generic async framed-socket Lua API would be the next step if equivalent CLI work dominates a measured workload.
-- Battery uses asynchronous `pmset` polling once per minute. Native IOKit power notifications would eliminate that process and improve freshness.
-- Native layout and item drawing are rebuilt on each changed snapshot. Text/image measurement caching beyond app icons should follow native profiling.
+An advisory lock allows one daemon per user. Its socket lives in `/tmp/barbar-<uid>/`. Barbar checks that directory's owner, mode 0700, and absence of symlinks. IPC requests are limited to 64KiB, ten seconds, and sixteen simultaneous connections. The CLI can query and mutate items, update bar settings, animate, batch operations, read cached sensors, emit events, reload, and quit.
 
-The next performance step is a repeatable native idle/update benchmark against SketchyBar, followed by changes justified by those measurements.
+Startup waits for plugin top-level code and `init` callbacks to succeed. Reload first validates TOML, source files, and Lua syntax, then initializes replacement plugins against staged item state while the old plugins remain active. If initialization fails, it cancels the replacements and keeps the old state and tasks. On success, it aborts and awaits the old tasks, activates the staged state, resumes the new plugins, and updates file watches.
+
+Staging protects item state, not external effects. An initialization command, emitted event, or volume change can take effect before a reload commits, and Barbar cannot roll it back. Plugin authors should keep initialization side effects small. Later callback errors are logged without stopping unrelated plugins.
+
+With `auto_reload`, native file and directory watchers detect in-place writes and replacement saves for config, local plugins, helper modules, and themes. Watches include symlink targets and newly discovered files after failed saves. The loop debounces for 150ms and compares config/source/asset contents against the active bundle shared with the manual reload path. Invalid saves leave the current setup running. File watching also works in headless mode on macOS; other platforms need explicit reload.
+
+Plugin cleanup clears Lua callbacks to break reference cycles and aborts process detectors and background jobs. An already-running native blocking call cannot be canceled; it retains its concurrency slot until it finishes, even after the Lua request times out. SIGINT, SIGTERM, and `barbar quit` stop the native loop and runtime, then remove the socket. After a crash, a new daemon removes a stale socket only after obtaining the lock. The private directory and lock file may remain.
+
+`src/service.rs` installs an optional per-user launchd agent with a fixed executable path and log destination. It restarts unsuccessful exits, while an ordinary `barbar quit` leaves it stopped until the next load or login.
+
+## Performance limits and measurements
+
+Async commands keep slow subprocesses off the render thread, and item mutations do not need shell processes. These choices alone do not establish that Barbar is faster than SketchyBar.
+
+The main costs and limits are:
+
+- State mutations clone the item list and render a full JSON snapshot. The model caps items at 512. Use deltas if profiling shows copying or serialization is expensive in real configs.
+- Ordinary callbacks in one plugin run sequentially; slow hover scans use background jobs. A busy source can overrun the 128-event queue; its plugin must handle `resync` by rereading the source.
+- AeroSpace queries spawn its CLI. A socket client would be worth adding if those queries dominate a measured workload.
+- Changed snapshots rebuild native layout and drawing. App icons are cached; further measurement and image caching should follow profiling.
+- Scrolling text and interpolation use a frame timer while active. Hidden or static bars do not exercise the same drawing workload.
+
+`tests/benchmark.py` compares hidden native bars with 20 static items, no plugins, and sequential one-shot CLI updates. It reports idle CPU, resident memory, daemon CPU during updates, and median/p95 CLI latency. It uses a separately named SketchyBar binary to keep its socket separate from an existing instance. The report records the platform, binary hashes, and scenario.
+
+That benchmark does not measure visible redraw time, wakeups, real window-manager events, or plugin costs. A useful end-to-end comparison still needs equivalent visible configs, update frequencies, physical displays, and idle/update measurements on the same hardware.
+
+Recorded results and their limits are in [benchmarks.md](benchmarks.md). The initial baseline uses more resident memory than SketchyBar and does not show an overall speed advantage.

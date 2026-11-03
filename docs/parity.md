@@ -1,48 +1,56 @@
-# SketchyBar feature inventory and parity
+# SketchyBar feature parity
 
-Research date: 2026-11-03. The reference is SketchyBar's public repository and its official configuration docs. No upstream implementation has been copied into Barbar.
+The reference inventory was recorded on 2026-11-03 from SketchyBar's public repository and official configuration docs. The table tracks Barbar's code and the checks still needed on supported Macs. Barbar has its own CLI and config syntax. No upstream implementation has been copied into Barbar.
 
-Sources inspected:
+## Reference sources
 
 - [SketchyBar repository and feature list](https://github.com/FelixKratz/SketchyBar)
-- [`bar_manager.h`: windows, displays, item lifecycle, animation, notification handlers](https://github.com/FelixKratz/SketchyBar/blob/master/src/bar_manager.h)
-- [`event.h`: native event inventory](https://github.com/FelixKratz/SketchyBar/blob/master/src/event.h)
+- [`bar_manager.h`: windows, displays, items, animation, and notifications](https://github.com/FelixKratz/SketchyBar/blob/master/src/bar_manager.h)
+- [`event.h`: native events](https://github.com/FelixKratz/SketchyBar/blob/master/src/event.h)
 - [Item properties](https://felixkratz.github.io/SketchyBar/config/items)
 - [Special components](https://felixkratz.github.io/SketchyBar/config/components)
 - [Events and scripting](https://felixkratz.github.io/SketchyBar/config/events)
-- [AeroSpace guide and socket/subscription docs](https://nikitabobko.github.io/AeroSpace/guide)
+- [AeroSpace guide](https://nikitabobko.github.io/AeroSpace/guide)
 - [AeroSpace commands and JSON interpolation](https://nikitabobko.github.io/AeroSpace/commands)
 
-“Implemented” means there is a working path in this repository; it does not mean all of SketchyBar's associated properties or compatibility flags exist. Nothing here provides SketchyBar CLI/config compatibility.
+## Current coverage
+
+Here, "implemented" means a code path exists. It does not imply that every related SketchyBar property or compatibility flag exists. The remaining-work column separates missing behavior from checks that still need hardware or user interaction.
 
 | Capability | Barbar status | Remaining work |
 | --- | --- | --- |
-| Native top/bottom bar, dimensions, margin, colors, rounded corners | Implemented | Blur, shadows, borders, notch-specific styling, visibility policies |
-| Multiple displays, per-item association, monitor changes | Implemented | Physical multi-monitor/hotplug QA; per-display bar settings |
-| All Spaces/fullscreen | Public AppKit panel behavior implemented | Validate Mission Control/fullscreen edge cases |
-| Left/center/right and notch-side placement | Implemented | More overflow policies and independent icon/label geometry |
-| Dynamic add/set/remove and query | Implemented through Lua and JSON IPC | Sorting/moving, regex selectors, bulk transactions, per-property animations |
-| Text and native app icons | Implemented | Arbitrary images, media artwork, image masks, scrolling text, independent icon/label styles |
-| Graphs | Implemented, bounded 256 samples | Fill styles, configurable history lengths, graph decorations |
-| Sliders | Implemented, emits values while dragging | Rich slider styles and native value-control accessibility semantics |
-| Brackets/group backgrounds | Implemented with explicit member names | Regex members and all background properties |
-| Popup menus | Native right-click menus and selection events | Nested/custom-layout popups, inline controls and item anchoring |
-| Animations | Native content crossfades, respects Reduce Motion | SketchyBar-style per-property interpolation, easing, queues, duration controls |
-| Mouse click/hover/exit/scroll/drag | Implemented | Modifier naming conveniences and richer drag payloads |
-| Front app, Space, display, sleep/wake notifications | Implemented | Window lifecycle/title detectors independent of WM |
-| System power, audio, brightness, Wi-Fi, media events | Battery polling only | Native IOKit, CoreAudio, brightness, network, media detectors |
-| Distributed notification subscriptions | Not implemented | Generic native notification bridge for Lua |
-| Mission Control Space components | Active-space change event only | Native space enumeration/association and app occupancy component |
-| macOS menu-bar aliases | Not implemented | Modern capture API, permissions, forwarding interaction; keep capture isolated |
-| Event scripts/custom triggers/timers | Embedded Lua implemented | Shell-script adapter and compatibility environment, only if needed |
-| Config reload | Validates TOML/files/Lua syntax before replacement | File watching and runtime initialization rollback |
-| AeroSpace official plugin | Implemented separately from core | Stream branch verified by mocks; installed CLI lacks `subscribe`; live click/multi-monitor QA |
-| Async sensors/detectors | Independent tasks, bounded queues/commands, reconnecting streams | More native built-in sensors and profiling |
-| Packaging | CLI install and ad-hoc signed `.app` target | Notarization, release artifacts, Homebrew formula, login service |
+| Native top/bottom bar, dimensions, colors, rounded corners | Implemented, including blur, shadows, borders, and fullscreen visibility setting | More visibility policies and notch-specific styling |
+| Multiple displays and per-item association | Implemented, including per-display bar overrides | Physical multi-monitor and hotplug checks; display indexes are not persistent IDs |
+| All Spaces and fullscreen | AppKit panel behavior implemented | Mission Control and fullscreen edge cases need manual checks |
+| Left/center/right and notch-side placement | Implemented, with shrink/hide overflow and separate icon/label styles | Check crowded layouts on notched and small displays |
+| Item add/set/remove/query | Implemented through Lua and JSON IPC, with regex selectors, move/sort, and atomic batches | Broader interaction testing; no SketchyBar syntax compatibility |
+| Text, icons, and images | Native app icons, local images, media artwork, clipping, and scrolling text implemented | Check image scaling and text scrolling across display scales |
+| Graphs | Configurable history of 2..4096 samples, color, fill, and line width | Additional decorations and styles |
+| Sliders | Drag values, accessible value/min/max, and increment/decrement actions implemented | VoiceOver and device-specific interaction checks |
+| Brackets | Shared backgrounds with explicit names or regex members | More layout and styling checks |
+| Popup menus and panels | Nested native menus and anchored panels containing items, graphs, or sliders | Dismissal behavior and multi-display/fullscreen checks |
+| Animations | Content crossfades and numeric/color interpolation, easing, queues, completion events; honors Reduce Motion | Broader visual checks and any additional property coverage |
+| Mouse input | Click, hover, exit, scroll, generic/slider drag, and modifier names exposed in SDK | Broader interaction and assistive technology checks |
+| Front app, Space, display, sleep/wake events | Implemented | Physical sleep/wake and hotplug checks |
+| Window lifecycle and title detection | Accessibility observers and window metadata implemented independently of a WM | Permission recovery and app-specific notification behavior |
+| Power, audio, network, Wi-Fi | Native detectors implemented; battery and volume plugins bundled | Audio device changes, SSID access restrictions, and hardware checks |
+| Official system widgets | CPU, memory, disc/disk, Wi-Fi, Bluetooth, input source, time/date, battery, volume, and media | Native CPU/memory/disc/input values checked on Apple Silicon; consent/recovery and more device checks remain |
+| Wi-Fi/Bluetooth interactions | Async hover discovery, guarded late results, click to settings; paired devices and nearby BLE advertisements | Wi-Fi names need Location access on this test host; permission grant/recovery not exercised |
+| Shared themes | XDG themes directory, inherited appearance defaults, palette tokens, alpha references, default/light themes | User-specific themes and more display/contrast testing |
+| Brightness and media | Optional DisplayServices and MediaRemote integrations; Music/Spotify media fallbacks | Recheck private APIs on macOS releases and handle unavailable data |
+| Distributed notifications | Generic Lua/config subscriptions implemented | Check notification payloads for each integration |
+| Mission Control Spaces | Enumeration, visibility, display association, and optional app occupancy implemented | Uses private SkyLight APIs; no native Space-switch action; hardware/version checks remain |
+| Menu-bar aliases | ScreenCaptureKit capture and permission-gated click forwarding implemented | Screen Recording/Accessibility flows and owner/title matching need live checks |
+| Scripts, triggers, and timers | Embedded Lua plus a command plugin for scripts and line streams | Broader shell-plugin compatibility only if needed |
+| Config/plugin/theme reload | XDG config/plugins/themes, Lua helper imports, atomic-save/symlink watches, staged replacement VMs, rollback on errors | Local Lua state restarts; initialization's external side effects cannot be rolled back; other platforms need explicit reload |
+| AeroSpace plugin | Workspace apps, focus, display mapping, click-to-switch, stream probe, hooks, and reconciliation timer | Stream path has mocks; live version, click, and multi-monitor checks remain |
+| Async commands and detectors | Independent plugin tasks, bounded queues/output, process cleanup, and stream reconnection implemented | Real-workload profiling and failure recovery checks |
+| Packaging and login startup | CLI install, app target, Homebrew formula, launchd commands, and arm64/x86_64 CI archive builds configured | Validate published artifacts and upgrades; Developer ID/notarization needs release credentials |
+| Performance comparison | Repeatable hidden-bar CPU/memory/CLI benchmark and [recorded baseline](benchmarks.md) | Baseline uses more RAM; visible/plugin workloads still need equivalent-config measurements |
 
-## Next milestones
+## Next checks
 
-1. Complete the replacement-critical macOS integrations: native sensors, display/fullscreen validation, screen-space policy, reliable overflow, item styling and interactions.
-2. Complete advanced components: full popups, per-property animation, image handling, Mission Control spaces, and menu-bar aliases using current macOS APIs.
-3. Establish equivalent-config performance baselines before describing the core as faster. Measure idle wakeups, resident memory, command count, update latency, burst handling, and redraw time on physical hardware.
-4. Stabilize the Lua/config schemas, add release packaging, and validate upgrades and plugin failure recovery.
+1. Exercise the native integrations on physical Macs: multiple displays, hotplug, fullscreen, sleep/wake, audio device changes, crowded layouts, and assistive technology.
+2. Check permission denial and recovery for windows and aliases. Verify graceful failure when private Space, brightness, or media APIs are unavailable.
+3. Measure equivalent visible configurations before making performance claims. Include idle wakeups, resident memory, subprocess count, update latency, burst handling, and redraw time.
+4. Validate app archives, signing, login startup, upgrades, and plugin failure recovery. Keep the config and Lua schemas stable enough for users to maintain their own setups.

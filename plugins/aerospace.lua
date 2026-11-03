@@ -46,7 +46,8 @@ local function refresh()
             known[name] = true
         end
         bar.set(name, {
-            icon = id, label = table.concat(labels, " · "), highlight = focused,
+            icon = id, label = bar.settings.show_apps == false and "" or table.concat(labels, " · "), highlight = focused,
+            color = #labels > 0 and "@foreground" or "@muted", popup = labels,
             display = tonumber(workspace["monitor-appkit-nsscreen-screens-id"]) or 0,
             drawing = not bar.settings.hide_empty or visible or #labels > 0,
         })
@@ -77,6 +78,7 @@ bar.on("resync", refresh)
 bar.on("aerospace.changed", refresh)
 bar.on("front_app.changed", refresh)
 bar.on("display.changed", refresh)
+bar.on("windows.changed", refresh)
 bar.on("system.woke", refresh)
 bar.on("mouse.clicked", function(event)
     if targets[event.item] and event.button == 0 then

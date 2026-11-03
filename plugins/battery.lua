@@ -1,10 +1,11 @@
 local name = bar.settings.item or "battery"
-bar.add({ name = name, position = "right", icon = "⚡" })
-local function update()
-    local output = bar.exec({ "/usr/bin/pmset", "-g", "batt" })
-    local percent = output:match("(%d+)%%")
-    bar.set(name, { label = percent and (percent .. "%") or "AC", drawing = true })
+bar.add({ name = name, position = "right", icon = "⚡", drawing = false })
+local function update(power)
+    if not power then return end
+    bar.set(name, {
+        label = power.percent and (string.format("%.0f", power.percent) .. "%") or "AC",
+        icon = power.charging and "⚡" or "▰", drawing = power.present,
+    })
 end
-bar.on("init", update)
-bar.on("tick", update)
-bar.on("system.woke", update)
+bar.on("init", function() update(bar.sensor("power")) end)
+bar.on("power.changed", update)

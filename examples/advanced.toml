@@ -1,0 +1,71 @@
+auto_reload = true
+
+[bar]
+height = 36
+background = "@background"
+foreground = "@foreground"
+accent = "@accent"
+blur = true
+shadow = true
+border_width = 1
+border_color = "@border/50"
+
+[[items]]
+name = "menu"
+icon = "◈"
+label = "Barbar"
+popup = ["Animate", {label = "Appearance", children = ["Dim", "Restore"]}]
+[items.icon_style]
+color = "@accent"
+size = 16
+
+[[items]]
+name = "details"
+icon = "⌄"
+label = "Status"
+popup_items = ["popup.status", "popup.level", "popup.graph"]
+popup_width = 280
+
+[[items]]
+name = "popup.status"
+position = "popup"
+label = "Preview level"
+
+[[items]]
+name = "popup.level"
+position = "popup"
+kind = "slider"
+label = "Preview level"
+value = 0.6
+
+[[items]]
+name = "popup.graph"
+position = "popup"
+kind = "graph"
+label = "Activity history"
+samples = [0.2, 0.3, 0.25, 0.6, 0.4, 0.8, 0.5, 0.7]
+[items.graph]
+history = 60
+color = "@accent"
+fill_color = "@graph_fill"
+line_width = 2
+
+[[items]]
+name = "section"
+kind = "bracket"
+members = ["menu", "details"]
+background = "@hover"
+corner_radius = 7
+
+[[plugins]]
+name = "demo"
+source = "demo.lua"
+interval_ms = 1000
+
+[[plugins]]
+name = "battery"
+source = "builtin:battery"
+
+[[plugins]]
+name = "clock"
+source = "builtin:clock"

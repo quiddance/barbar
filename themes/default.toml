@@ -1,0 +1,31 @@
+[palette]
+background = "#181b24ee"
+foreground = "#dce1ed"
+accent = "#a6b8fa"
+muted = "#8992a5"
+border = "#343b4e"
+success = "#a6d6a8"
+warning = "#f3c878"
+error = "#ed969e"
+transparent = "#00000000"
+hover = "@foreground/6"
+selection = "@accent/20"
+graph_fill = "@accent/20"
+
+[bar]
+background = "@background"
+foreground = "@foreground"
+accent = "@accent"
+border_color = "@border"
+font = "SF Pro Text"
+font_size = 12
+
+[item]
+border_color = "@border"
+hover_color = "@hover"
+highlight_color = "@accent"
+highlight_background = "@selection"
+
+[item.graph]
+color = "@accent"
+fill_color = "@graph_fill"

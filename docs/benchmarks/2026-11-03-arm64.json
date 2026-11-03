@@ -1,0 +1,32 @@
+{
+  "recorded_at_utc": "2026-11-03T15:09:25.681087+00:00",
+  "platform": "macOS-26.5-arm64-arm-64bit-Mach-O",
+  "architecture": "arm64",
+  "scenario": "20 static items, hidden native bars, no plugins; sequential one-shot CLI updates",
+  "engines": {
+    "barbar": {
+      "version": "barbar 0.1.0",
+      "idle_seconds": 5.011,
+      "idle_cpu_percent": 0.0,
+      "resident_kib": 39536,
+      "resident_after_updates_kib": 39792,
+      "daemon_update_cpu_ms": 40.0,
+      "binary_sha256": "ac3e65f4339a8654c737884b7e75887ef11d85c75b64e46e4fa5194c35f1be28",
+      "updates": 100,
+      "cli_update_median_ms": 5.626,
+      "cli_update_p95_ms": 6.55
+    },
+    "sketchybar": {
+      "version": "sketchybar-v2.23.0",
+      "idle_seconds": 5.017,
+      "idle_cpu_percent": 0.0,
+      "resident_kib": 26496,
+      "resident_after_updates_kib": 26512,
+      "daemon_update_cpu_ms": 10.0,
+      "binary_sha256": "253b5158955dc7630c471dc294d604f07af248f1bcdbcc4f05c94a91c932cd24",
+      "updates": 100,
+      "cli_update_median_ms": 4.946,
+      "cli_update_p95_ms": 7.132
+    }
+  }
+}

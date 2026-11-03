@@ -1,0 +1,9 @@
+[palette]
+background = "#f4f6fbee"
+foreground = "#253047"
+accent = "#4463bb"
+muted = "#707b91"
+border = "#c6cee0"
+success = "#32834b"
+warning = "#a56b13"
+error = "#be3c50"

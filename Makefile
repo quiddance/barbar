@@ -1,7 +1,7 @@
 .PHONY: build run test app
 
 build:
-	cargo build --release --locked
+	MACOSX_DEPLOYMENT_TARGET=13.0 cargo build --release --locked
 
 run:
 	cargo run -- run

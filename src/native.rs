@@ -3,11 +3,130 @@ use std::sync::OnceLock;
 
 static STATE: OnceLock<State> = OnceLock::new();
 
+pub fn initialize(state: State) {
+    let _ = STATE.set(state);
+}
+
 #[cfg(target_os = "macos")]
 unsafe extern "C" {
     fn barbar_run(initial: *const std::ffi::c_char);
     fn barbar_update(json: *const std::ffi::c_char);
     fn barbar_stop();
+    fn barbar_watch_paths(json: *const std::ffi::c_char);
+    fn barbar_set_volume(value: f64) -> i32;
+    fn barbar_permissions(request: *const std::ffi::c_char) -> *mut std::ffi::c_char;
+    fn barbar_sample(
+        kind: *const std::ffi::c_char,
+        argument: *const std::ffi::c_char,
+    ) -> *mut std::ffi::c_char;
+}
+
+pub async fn sample(kind: String, argument: String) -> anyhow::Result<serde_json::Value> {
+    anyhow::ensure!(
+        ["wifi", "bluetooth", "disc"].contains(&kind.as_str()),
+        "unknown sample"
+    );
+    anyhow::ensure!(
+        argument.len() <= 4096 && !argument.contains('\0'),
+        "invalid sample argument"
+    );
+    static LIMIT: OnceLock<std::sync::Arc<tokio::sync::Semaphore>> = OnceLock::new();
+    let permit = LIMIT
+        .get_or_init(|| std::sync::Arc::new(tokio::sync::Semaphore::new(4)))
+        .clone()
+        .try_acquire_owned()
+        .map_err(|_| anyhow::anyhow!("native sample limit reached"))?;
+    tokio::time::timeout(
+        std::time::Duration::from_secs(12),
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            #[cfg(target_os = "macos")]
+            {
+                let kind = std::ffi::CString::new(kind)?;
+                let argument = std::ffi::CString::new(argument)?;
+                let result = unsafe { barbar_sample(kind.as_ptr(), argument.as_ptr()) };
+                anyhow::ensure!(!result.is_null(), "native sample failed");
+                let data = unsafe { std::ffi::CStr::from_ptr(result) }
+                    .to_bytes()
+                    .to_vec();
+                unsafe {
+                    libc::free(result.cast());
+                }
+                Ok(serde_json::from_slice(&data)?)
+            }
+            #[cfg(not(target_os = "macos"))]
+            {
+                let _ = (kind, argument);
+                anyhow::bail!("native samples require macOS")
+            }
+        }),
+    )
+    .await??
+}
+
+pub fn permissions(request: &str) -> anyhow::Result<serde_json::Value> {
+    anyhow::ensure!(
+        [
+            "",
+            "accessibility",
+            "screen-capture",
+            "bluetooth",
+            "location"
+        ]
+        .contains(&request),
+        "unknown permission"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        let request = std::ffi::CString::new(request)?;
+        let result = unsafe { barbar_permissions(request.as_ptr()) };
+        anyhow::ensure!(!result.is_null(), "permission query failed");
+        let bytes = unsafe { std::ffi::CStr::from_ptr(result) }
+            .to_bytes()
+            .to_vec();
+        unsafe {
+            libc::free(result.cast());
+        }
+        let value: serde_json::Value = serde_json::from_slice(&bytes)?;
+        anyhow::ensure!(
+            value["error"].is_null(),
+            "{}",
+            value["error"].as_str().unwrap_or("permission query failed")
+        );
+        Ok(value)
+    }
+    #[cfg(not(target_os = "macos"))]
+    anyhow::bail!("native permissions require macOS")
+}
+
+pub fn watch_paths(paths: &[std::path::PathBuf]) {
+    #[cfg(target_os = "macos")]
+    if let Ok(json) = serde_json::to_string(paths)
+        && let Ok(json) = std::ffi::CString::new(json)
+    {
+        unsafe {
+            barbar_watch_paths(json.as_ptr());
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = paths;
+}
+
+pub fn set_volume(value: f64) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        value.is_finite() && (0. ..=1.).contains(&value),
+        "volume must be 0..1"
+    );
+    #[cfg(target_os = "macos")]
+    {
+        anyhow::ensure!(
+            unsafe { barbar_set_volume(value) } == 0,
+            "output device does not support volume control"
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    anyhow::bail!("volume control requires macOS")
 }
 
 #[unsafe(no_mangle)]
@@ -23,6 +142,30 @@ pub extern "C" fn barbar_event(json: *const std::ffi::c_char) {
             serde_json::from_slice::<serde_json::Value>(text.to_bytes()),
         ) && let Some(name) = value["name"].as_str()
         {
+            if name == "animation.completed"
+                && let Some(id) = value["data"]["id"].as_u64()
+                && !state.complete_animation(id).unwrap_or(false)
+            {
+                return;
+            }
+            if let Some(item) = value["data"]["item"].as_str() {
+                if name == "slider.changed" {
+                    let _ = state.set(item, serde_json::json!({"value":value["data"]["value"]}));
+                } else if name == "popup.toggled" || name == "popup.closed" {
+                    let open = name == "popup.toggled"
+                        && state
+                            .snapshot()
+                            .items
+                            .iter()
+                            .any(|i| i.name == item && !i.popup_open);
+                    let mut patch = serde_json::json!({"popup_open":open});
+                    if open {
+                        patch["popup_display"] =
+                            value["data"]["display"].as_u64().unwrap_or(0).into();
+                    }
+                    let _ = state.set(item, patch);
+                }
+            }
             state.emit(name, value["data"].clone());
         }
     });
@@ -31,7 +174,7 @@ pub extern "C" fn barbar_event(json: *const std::ffi::c_char) {
 pub fn run(state: State) -> anyhow::Result<()> {
     #[cfg(target_os = "macos")]
     {
-        let initial = std::ffi::CString::new(serde_json::to_string(&state.snapshot())?)?;
+        let initial = std::ffi::CString::new(render_snapshot(&state)?)?;
         let _ = STATE.set(state);
         unsafe {
             barbar_run(initial.as_ptr());
@@ -47,7 +190,7 @@ pub fn run(state: State) -> anyhow::Result<()> {
 
 pub fn update(state: &State) {
     #[cfg(target_os = "macos")]
-    if let Ok(text) = serde_json::to_string(&state.snapshot())
+    if let Ok(text) = render_snapshot(state)
         && let Ok(c) = std::ffi::CString::new(text)
     {
         unsafe {
@@ -58,9 +201,82 @@ pub fn update(state: &State) {
     let _ = state;
 }
 
+fn render_snapshot(state: &State) -> anyhow::Result<String> {
+    let mut snapshot = state.snapshot();
+    if snapshot.items.iter().any(|i| i.kind == "bracket") {
+        let names: Vec<_> = snapshot.items.iter().map(|i| i.name.clone()).collect();
+        for group in snapshot.items.iter_mut().filter(|i| i.kind == "bracket") {
+            let mut members = std::collections::BTreeSet::new();
+            for member in &group.members {
+                if member.starts_with('/') && member.ends_with('/') && member.len() >= 2 {
+                    let pattern = regex::Regex::new(&member[1..member.len() - 1])?;
+                    members.extend(names.iter().filter(|n| pattern.is_match(n)).cloned());
+                } else {
+                    members.insert(member.clone());
+                }
+            }
+            group.members = members.into_iter().collect();
+        }
+    }
+    Ok(serde_json::to_string(&snapshot)?)
+}
+
 pub fn stop() {
     #[cfg(target_os = "macos")]
     unsafe {
         barbar_stop();
+    }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+mod tests {
+    #[tokio::test]
+    async fn bluetooth_discovery_returns_without_prompting_for_access() {
+        let data = super::sample("bluetooth".into(), "status".into())
+            .await
+            .unwrap();
+        assert!(data["available"].is_boolean());
+        if data["available"] == true {
+            let data = super::sample("bluetooth".into(), "scan".into())
+                .await
+                .unwrap();
+            assert!(data["devices"].is_array());
+        }
+    }
+    #[tokio::test]
+    async fn native_disc_sample_is_bounded_and_reports_real_capacity() {
+        let data = super::sample("disc".into(), "/".into()).await.unwrap();
+        assert_eq!(data["available"], true);
+        assert!(data["total"].as_u64().unwrap() > 0);
+        assert!((0. ..=100.).contains(&data["percent"].as_f64().unwrap()));
+        let missing = super::sample("disc".into(), "/barbar-nonexistent-path".into())
+            .await
+            .unwrap();
+        assert_eq!(missing["available"], false);
+        assert!(missing["error"].is_string());
+        assert!(super::sample("unknown".into(), "".into()).await.is_err());
+        assert!(super::sample("disc".into(), "\0".into()).await.is_err());
+    }
+    #[test]
+    fn bracket_patterns_are_resolved_before_entering_the_native_renderer() {
+        let config = crate::config::Config::parse("[[items]]\nname='space.1'\n[[items]]\nname='space.2'\n[[items]]\nname='group'\nkind='bracket'\nmembers=['/^space\\./']").unwrap();
+        let state = crate::state::State::new(&config);
+        let snapshot: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(
+            snapshot["items"][2]["members"],
+            serde_json::json!(["space.1", "space.2"])
+        );
+        assert_eq!(state.snapshot().items[2].members, vec!["/^space\\./"]);
+    }
+    #[test]
+    fn native_permissions_are_booleans_and_invalid_volume_never_reaches_the_device() {
+        let permissions = super::permissions("").unwrap();
+        assert!(permissions["accessibility"].is_boolean());
+        assert!(permissions["screen_capture"].is_boolean());
+        assert!(permissions["bluetooth"].is_boolean());
+        assert!(permissions["location"].is_boolean());
+        assert!(super::set_volume(f64::NAN).is_err());
+        assert!(super::set_volume(2.).is_err());
     }
 }

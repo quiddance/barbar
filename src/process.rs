@@ -27,9 +27,16 @@ fn spawn(args: &[String]) -> Result<Process> {
         !args.is_empty() && !args[0].is_empty(),
         "command requires an executable"
     );
+    let inherited =
+        std::env::var_os("PATH").unwrap_or_else(|| "/usr/bin:/bin:/usr/sbin:/sbin".into());
+    let path = std::env::join_paths(std::env::split_paths(&inherited).chain([
+        std::path::PathBuf::from("/opt/homebrew/bin"),
+        std::path::PathBuf::from("/usr/local/bin"),
+    ]))?;
     Ok(Process(
         Command::new(&args[0])
             .args(&args[1..])
+            .env("PATH", path)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

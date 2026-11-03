@@ -1,5 +1,6 @@
 """Exercise the actual daemon, IPC, and reload lifecycle. Run after cargo build."""
 import json
+import os
 from pathlib import Path
 import signal
 import subprocess
@@ -56,6 +57,12 @@ source='sensor.lua'
         script.write_text("syntax ? error")
         cli("reload", ok=False)
         assert cli("query")["items"][1]["label"] == "event received"
+        script.write_text("bar.add({name='sensor',label='broken'}); bar.on('init', function() error('broken initialization') end)")
+        cli("reload", ok=False)
+        assert cli("query")["items"][1]["label"] == "event received"
+        cli("emit", "test", '{"text":"old plugin survives"}')
+        time.sleep(0.05)
+        assert cli("query")["items"][1]["label"] == "old plugin survives"
         script.write_text("bar.add({name='sensor', label='reloaded'})")
         cli("reload")
         deadline = time.monotonic() + 2
@@ -70,9 +77,69 @@ source='sensor.lua'
         cli("push", "graph", "0.5")
         assert cli("query")["items"][-1]["samples"] == [0.5]
         cli("remove", "graph")
+        cli("batch", '[{"command":"set","item":"base","patch":{"label":"atomic"}},{"command":"move","item":"sensor","index":1}]')
+        assert cli("query")["items"][0]["name"] == "sensor"
+        cli("batch", '[{"command":"set","item":"base","patch":{"label":"lost"}},{"command":"set","item":"missing","patch":{}}]', ok=False)
+        assert cli("query")["items"][1]["label"] == "atomic"
+        cli("configure", '{"border_width":1,"blur":true}')
+        cli("animate", "base", '{"opacity":0.5}', "--duration", "100")
+        assert cli("query")["items"][1]["opacity"] == 0.5
+        config.write_text("auto_reload=true\n" + valid)
+        cli("reload")
+        script.write_text("bar.add({name='sensor',label='auto reloaded'})")
+        deadline = time.monotonic() + 5
+        while True:
+            items = cli("query")["items"]
+            if len(items) == 2 and items[1]["label"] == "auto reloaded":
+                break
+            assert time.monotonic() < deadline, "file watch did not reload plugin"
+            time.sleep(0.02)
+        script.write_text("bar.add({name='sensor',label='manual reload'})")
+        cli("reload")
+        script.write_text("bar.add({name='sensor',label='auto reloaded'})")
+        deadline = time.monotonic() + 5
+        while cli("query")["items"][1]["label"] != "auto reloaded":
+            assert time.monotonic() < deadline, "manual reload left a stale automatic-reload fingerprint"
+            time.sleep(0.03)
+        plugins = Path(directory) / "plugins"
+        plugins.mkdir()
+        helper = plugins / "helper.lua"
+        helper.write_text("return {label='module loaded'}")
+        themes = Path(directory) / "themes"
+        themes.mkdir()
+        theme = themes / "custom.toml"
+        theme.write_text("[palette]\naccent='#123456'\n")
+        config.write_text("auto_reload=true\ntheme='custom'\n" + valid)
+        script.write_text("local helper=require('helper'); bar.add({name='sensor',label=helper.label,color='@accent'})")
+        def await_item(label, color):
+            deadline = time.monotonic() + 5
+            while True:
+                data = cli("query")
+                item = next(i for i in data["items"] if i["name"] == "sensor")
+                if item["label"] == label and item["color"] == color:
+                    return data
+                assert time.monotonic() < deadline, (label, color, item)
+                time.sleep(0.03)
+        await_item("module loaded", "#123456")
+        helper.write_text("return {label='module reloaded'}")
+        await_item("module reloaded", "#123456")
+        replacement = themes / "saved.toml"
+        replacement.write_text("[palette]\naccent='#abcdef'\n")
+        replacement.replace(theme)
+        data = await_item("module reloaded", "#abcdef")
+        assert data["bar"]["accent"] == "#abcdef"
+        assert data["items"][0]["hover_color"] == data["theme"]["palette"]["hover"]
+        helper.write_text("invalid ? Lua")
+        cli("reload", ok=False)
+        await_item("module reloaded", "#abcdef")
+        helper.write_text("return {label='recovered'}")
+        await_item("recovered", "#abcdef")
+        theme.write_text("[palette]\naccent='@accent'\n")
+        cli("reload", ok=False)
+        await_item("recovered", "#abcdef")
         cli("quit")
         daemon.wait(timeout=5)
-        print("Smoke checks passed: startup, singleton, IPC, events, validation, reload, graph, shutdown")
+        print("Smoke checks passed: startup, IPC, atomic updates, plugin/module/theme reload, rollback, shutdown")
     finally:
         if daemon.poll() is None:
             daemon.send_signal(signal.SIGTERM)
@@ -81,3 +148,16 @@ source='sensor.lua'
         output = log.read()
         assert daemon.returncode == 0, output
         log.close()
+
+with tempfile.TemporaryDirectory(prefix="barbar-xdg-") as directory:
+    root = Path(directory) / "barbar"
+    (root / "plugins").mkdir(parents=True)
+    custom = root / "plugins/cpu.lua"
+    custom.write_text("-- preserve my custom plugin\n")
+    result = subprocess.run([str(binary), "check"], env={**os.environ, "XDG_CONFIG_HOME":directory}, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert (root / "barbar.toml").is_file()
+    assert (root / "themes/default.toml").is_file()
+    assert (root / "plugins/time.lua").is_file()
+    assert custom.read_text() == "-- preserve my custom plugin\n"
+    print("XDG first-run setup preserves existing plugins")

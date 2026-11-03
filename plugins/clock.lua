@@ -6,3 +6,7 @@ end
 bar.on("init", update)
 bar.on("tick", update)
 bar.on("system.woke", update)
+bar.on("clock.changed", update)
+bar.on("mouse.clicked", function(event)
+    if event.item == name and event.button == 0 then bar.open_app(bar.settings.calendar_app or bar.calendar_app) end
+end)

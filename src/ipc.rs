@@ -13,12 +13,16 @@ use tokio::{
     sync::{mpsc, oneshot},
 };
 
-pub type Bundle = (Config, Vec<String>);
-pub type Reload = (Bundle, oneshot::Sender<()>);
+pub type Bundle = (Config, Vec<String>, Vec<(PathBuf, u64)>);
+pub type Reload = (Bundle, oneshot::Sender<std::result::Result<(), String>>);
 
 pub fn load(path: &Path) -> Result<Bundle> {
-    let config = Config::load(path)?;
+    let mut config = Config::load(path)?;
     let dir = path.parent().unwrap_or(Path::new("."));
+    let absolute = std::env::current_dir()?.join(dir);
+    for plugin in &mut config.plugins {
+        plugin.config_dir = absolute.clone();
+    }
     let lua = mlua::Lua::new();
     let sources = config
         .plugins
@@ -32,7 +36,79 @@ pub fn load(path: &Path) -> Result<Bundle> {
             Ok(source)
         })
         .collect::<Result<Vec<_>>>()?;
-    Ok((config, sources))
+    let assets = asset_paths(path, &config)?
+        .into_iter()
+        .map(|path| {
+            use std::hash::{Hash, Hasher};
+            let mut hash = std::collections::hash_map::DefaultHasher::new();
+            if path.is_file() {
+                ensure!(
+                    std::fs::metadata(&path)?.len() <= 1024 * 1024,
+                    "config asset exceeds 1 MiB: {}",
+                    path.display()
+                );
+                std::fs::read(&path)?.hash(&mut hash);
+            }
+            Ok((path, hash.finish()))
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok((config, sources, assets))
+}
+
+pub fn asset_paths(path: &Path, config: &Config) -> Result<Vec<PathBuf>> {
+    fn walk(
+        path: PathBuf,
+        seen: &mut std::collections::BTreeSet<PathBuf>,
+        paths: &mut std::collections::BTreeSet<PathBuf>,
+        depth: usize,
+    ) -> Result<()> {
+        ensure!(
+            depth <= 16 && paths.len() < 4096,
+            "plugin/theme tree exceeds watch limits"
+        );
+        if !path.exists() {
+            paths.insert(path);
+            return Ok(());
+        }
+        let canonical = path.canonicalize()?;
+        paths.insert(path.clone());
+        paths.insert(canonical.clone());
+        if !canonical.is_dir() || !seen.insert(canonical) {
+            return Ok(());
+        }
+        for entry in std::fs::read_dir(&path)? {
+            let entry = entry?;
+            let child = entry.path();
+            let name = entry.file_name();
+            if name.to_string_lossy().starts_with('.')
+                || ["target", "node_modules"].contains(&name.to_string_lossy().as_ref())
+            {
+                continue;
+            }
+            if child.is_dir() || child.extension().is_some_and(|e| e == "lua" || e == "toml") {
+                walk(child, seen, paths, depth + 1)?;
+            }
+        }
+        Ok(())
+    }
+    let path = std::env::current_dir()?.join(path);
+    let dir = path.parent().unwrap();
+    let mut paths =
+        std::collections::BTreeSet::from([path.clone(), crate::theme::path(dir, &config.theme)?]);
+    let mut seen = Default::default();
+    walk(dir.join("plugins"), &mut seen, &mut paths, 0)?;
+    walk(dir.join("themes"), &mut seen, &mut paths, 0)?;
+    for plugin in &config.plugins {
+        if let Some(file) = plugin::file_path(plugin, dir) {
+            walk(
+                file.parent().unwrap().to_path_buf(),
+                &mut seen,
+                &mut paths,
+                0,
+            )?;
+        }
+    }
+    Ok(paths.into_iter().collect())
 }
 
 pub fn socket_path() -> Result<PathBuf> {
@@ -67,12 +143,15 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     Query,
+    Permissions {
+        request: String,
+    },
     Set {
         item: String,
         patch: Value,
     },
     Add {
-        item: Box<crate::config::Item>,
+        item: Value,
     },
     Remove {
         item: String,
@@ -88,6 +167,30 @@ pub enum Request {
     },
     Reload,
     Quit,
+    Animate {
+        item: String,
+        patch: Value,
+        duration_ms: u64,
+        easing: String,
+        #[serde(default)]
+        queue: bool,
+    },
+    Configure {
+        patch: Value,
+    },
+    Move {
+        item: String,
+        index: usize,
+    },
+    Sort {
+        items: Vec<String>,
+    },
+    Batch {
+        operations: Vec<crate::state::Operation>,
+    },
+    Sensor {
+        name: String,
+    },
 }
 
 pub async fn serve(
@@ -136,7 +239,8 @@ async fn handle(
         match request {
             Request::Query => return Ok(serde_json::to_value(state.snapshot())?),
             Request::Set { item, patch } => state.set(&item, patch)?,
-            Request::Add { item } => state.add(*item)?,
+            Request::Permissions { request } => return crate::native::permissions(&request),
+            Request::Add { item } => state.add_value(item)?,
             Request::Remove { item } => state.remove(&item)?,
             Request::Push { item, value } => state.push(&item, value)?,
             Request::Emit { name, data } => {
@@ -147,9 +251,21 @@ async fn handle(
                 let bundle = load(&config)?;
                 let (tx, rx) = oneshot::channel();
                 reload.send((bundle, tx)).await?;
-                rx.await?;
+                rx.await?.map_err(anyhow::Error::msg)?;
             }
             Request::Quit => quit = true,
+            Request::Animate {
+                item,
+                patch,
+                duration_ms,
+                easing,
+                queue,
+            } => state.animate(&item, patch, duration_ms, easing, queue)?,
+            Request::Configure { patch } => state.configure(patch)?,
+            Request::Move { item, index } => state.move_item(&item, index)?,
+            Request::Sort { items } => state.sort(items)?,
+            Request::Batch { operations } => state.batch(operations)?,
+            Request::Sensor { name } => return Ok(state.sensor(&name).unwrap_or(Value::Null)),
         }
         Ok::<_, anyhow::Error>(json!({}))
     }
