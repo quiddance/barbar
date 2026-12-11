@@ -5,8 +5,10 @@ local position = bar.settings.position or "left"
 local known = {}
 local targets = {}
 local active = prefix .. ".active"
+local spaces = prefix .. ".spaces"
 local stream = prefix .. ".event"
-bar.add({ name = active, position = position, drawing = false })
+bar.add({ name = spaces, display_name = "AeroSpace Spaces", kind = "group", position = position, members = {}, padding_left = 0, padding_right = 0 })
+bar.add({ name = active, display_name = "AeroSpace Active App", position = position, drawing = false })
 
 local function query(args)
     local command = { bin }
@@ -32,7 +34,10 @@ local function refresh()
         apps[workspace] = apps[workspace] or {}
         apps[workspace][window["app-name"]] = true
     end
-    local seen = {}
+    local barConfig = bar.query().bar or {}
+    local tileSize = math.max(20, (barConfig.height or 32) - 6)
+    local compact = bar.settings.show_apps == false
+    local seen, members = {}, {}
     for _, workspace in ipairs(workspaces) do
         local id = workspace.workspace
         local name = prefix .. ".space." .. id
@@ -45,18 +50,24 @@ local function refresh()
             bar.add({ name = name, position = position, clickable = true })
             known[name] = true
         end
+        local square = compact and tostring(id):match("^%d+$") ~= nil
         bar.set(name, {
-            icon = id, label = bar.settings.show_apps == false and "" or table.concat(labels, " · "), highlight = focused,
+            icon = id, label = compact and "" or table.concat(labels, " · "), highlight = focused,
+            width = square and tileSize or 0,
+            padding_left = square and 0 or 8, padding_right = square and 0 or 8,
+            icon_style = { width = square and tileSize or 0, align = square and "center" or "left" },
             color = #labels > 0 and "@foreground" or "@muted", popup = labels,
             display = tonumber(workspace["monitor-appkit-nsscreen-screens-id"]) or 0,
             drawing = not bar.settings.hide_empty or visible or #labels > 0,
         })
+        members[#members + 1] = name
         seen[name] = true
         targets[name] = id
     end
     for name in pairs(known) do
         if not seen[name] then bar.remove(name); known[name] = nil; targets[name] = nil end
     end
+    bar.set(spaces, { members = members })
     local count, after_workspaces = 0, nil
     for _, item in ipairs(bar.query().items) do
         if item.name ~= active then

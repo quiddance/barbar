@@ -142,7 +142,21 @@ pub fn bind(path: &Path) -> Result<UnixListener> {
 #[derive(Deserialize)]
 #[serde(tag = "command", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
+    Wm {
+        action: String,
+    },
     Query,
+    SettingsWidgets {
+        path: PathBuf,
+    },
+    SettingsPreview {
+        path: PathBuf,
+        session: String,
+        #[serde(default)]
+        revision: String,
+        document: Option<Value>,
+        theme: Option<Value>,
+    },
     Permissions {
         request: String,
     },
@@ -166,6 +180,9 @@ pub enum Request {
         data: Value,
     },
     Reload,
+    ReloadConfig {
+        path: PathBuf,
+    },
     Quit,
     Animate {
         item: String,
@@ -200,9 +217,13 @@ pub async fn serve(
     reload: mpsc::Sender<Reload>,
 ) -> Result<()> {
     let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(16));
+    let mut maintenance = tokio::time::interval(Duration::from_secs(1));
     loop {
         let permit = slots.clone().acquire_owned().await?;
-        let (stream, _) = listener.accept().await?;
+        let (stream, _) = tokio::select! {
+            accepted = listener.accept() => accepted?,
+            _ = maintenance.tick() => { state.expire_preview(); continue; }
+        };
         let state = state.clone();
         let config = config.clone();
         let reload = reload.clone();
@@ -237,7 +258,44 @@ async fn handle(
         ensure!(bytes.len() <= 65536, "request exceeds 64KiB");
         let request: Request = serde_json::from_slice(&bytes)?;
         match request {
+            Request::Wm { action } => return crate::wm::request(&action).await,
             Request::Query => return Ok(serde_json::to_value(state.snapshot())?),
+            Request::SettingsWidgets { path } => {
+                ensure!(
+                    config.canonicalize()? == path.canonicalize()?,
+                    "the running bar uses a different config"
+                );
+                let snapshot = state.snapshot();
+                let owners: std::collections::BTreeMap<_, _> = snapshot
+                    .items
+                    .iter()
+                    .filter_map(|item| {
+                        item.owner_order
+                            .checked_sub(1)
+                            .and_then(|index| snapshot.plugin_names.get(index))
+                            .map(|name| (item.name.clone(), name.clone()))
+                    })
+                    .collect();
+                return Ok(json!({"items":snapshot.items,"owners":owners}));
+            }
+            Request::SettingsPreview {
+                path,
+                session,
+                revision,
+                document,
+                theme,
+            } => {
+                ensure!(
+                    config.canonicalize()? == path.canonicalize()?,
+                    "The running bar uses a different config; preview is unavailable."
+                );
+                let candidate = document
+                    .map(|document| {
+                        crate::settings::preview_config(&path, &revision, document, theme)
+                    })
+                    .transpose()?;
+                state.preview(&session, candidate)?;
+            }
             Request::Set { item, patch } => state.set(&item, patch)?,
             Request::Permissions { request } => return crate::native::permissions(&request),
             Request::Add { item } => state.add_value(item)?,
@@ -247,7 +305,13 @@ async fn handle(
                 ensure!(!name.is_empty() && name.len() <= 256, "invalid event name");
                 state.emit(name, data);
             }
-            Request::Reload => {
+            Request::Reload | Request::ReloadConfig { .. } => {
+                if let Request::ReloadConfig { ref path } = request {
+                    ensure!(
+                        config.canonicalize()? == path.canonicalize()?,
+                        "the running bar uses a different config"
+                    );
+                }
                 let bundle = load(&config)?;
                 let (tx, rx) = oneshot::channel();
                 reload.send((bundle, tx)).await?;

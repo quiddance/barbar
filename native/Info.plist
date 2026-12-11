@@ -5,14 +5,18 @@
     <key>CFBundleExecutable</key><string>barbar</string>
     <key>CFBundleIdentifier</key><string>io.barbar.Barbar</string>
     <key>CFBundleName</key><string>Barbar</string>
+    <key>CFBundleIconFile</key><string>Barbar.icns</string>
     <key>CFBundlePackageType</key><string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1.0</string>
     <key>CFBundleVersion</key><string>1</string>
     <key>LSMinimumSystemVersion</key><string>13.0</string>
     <key>LSUIElement</key><true/>
+    <key>NSCalendarsUsageDescription</key><string>Show upcoming events and meeting links in the calendar widget.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Show upcoming events and meeting links in the calendar widget.</string>
     <key>NSHighResolutionCapable</key><true/>
+    <key>NSAppleEventsUsageDescription</key><string>Control Spotify playback when you click previous, play/pause, or next in the bar.</string>
     <key>NSBluetoothAlwaysUsageDescription</key><string>Show Bluetooth devices and let you turn Bluetooth on or off from the bar.</string>
-    <key>NSLocationUsageDescription</key><string>Read nearby Wi-Fi network names for the Wi-Fi widget. Barbar does not request or store your coordinates.</string>
-    <key>NSLocationWhenInUseUsageDescription</key><string>Read nearby Wi-Fi network names for the Wi-Fi widget. Barbar does not request or store your coordinates.</string>
+    <key>NSLocationUsageDescription</key><string>Show Wi-Fi network names and, when you enable current-location weather, obtain an approximate forecast location. Weather sends approximate coordinates to Open-Meteo.</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>Show Wi-Fi network names and, when you enable current-location weather, obtain an approximate forecast location. Weather sends approximate coordinates to Open-Meteo.</string>
 </dict>
 </plist>

@@ -1,3 +1,4 @@
+#import "utilities.h"
 #import "sensors.h"
 #import <AppKit/AppKit.h>
 #import <Carbon/Carbon.h>
@@ -112,8 +113,7 @@ static void (*setBluetoothPower)(int);
 
 static NSMutableDictionary *radioState(NSString *kind) {
     if ([kind isEqual:@"wifi"]) {
-        CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
-        return [@{@"available":bb_bool(interface != nil), @"powered":bb_bool(interface.powerOn), @"can_toggle":bb_bool(interface != nil), @"ssid":interface.ssid ?: NSNull.null} mutableCopy];
+        return [bb_wifi_state() mutableCopy];
     }
     if (CBManager.authorization != CBManagerAuthorizationAllowedAlways) {
         return [@{@"available":@NO, @"can_toggle":@NO, @"permission":@"bluetooth", @"error":@"Allow Bluetooth access to show devices and control power"} mutableCopy];
@@ -228,6 +228,11 @@ char *barbar_sample(const char *kind, const char *argument) {
         if (radio && (!strcmp(argument, "power:on") || !strcmp(argument, "power:off"))) result = setRadioPower(name, !strcmp(argument, "power:on"));
         else if ([name isEqual:@"wifi"]) result = !strcmp(argument, "status") ? radioState(name) : wifiNetworks();
         else if ([name isEqual:@"bluetooth"]) result = bluetooth(strcmp(argument, "scan") == 0);
+        else if ([name isEqual:@"utility"]) {
+            NSData *data=[[NSString stringWithUTF8String:argument] dataUsingEncoding:NSUTF8StringEncoding];
+            NSDictionary *options=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+            result=bb_utility_status(options[@"kind"],options[@"options"]);
+        }
         else if ([name isEqual:@"disc"]) {
             struct statfs stats;
             if (statfs(argument, &stats) == 0) {

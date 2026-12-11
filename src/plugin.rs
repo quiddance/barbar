@@ -50,6 +50,9 @@ impl Drop for Resources {
 }
 
 pub fn file_path(plugin: &Plugin, dir: &Path) -> Option<std::path::PathBuf> {
+    if let Some(repo) = plugin.source.strip_prefix("github:") {
+        return crate::plugin_manager::source_path(dir, repo).ok();
+    }
     if let Some(name) = plugin.source.strip_prefix("builtin:") {
         return [
             dir.join("plugins").join(format!("{name}.lua")),
@@ -67,6 +70,10 @@ pub fn file_path(plugin: &Plugin, dir: &Path) -> Option<std::path::PathBuf> {
 }
 
 pub fn source(plugin: &Plugin, dir: &Path) -> Result<String> {
+    if let Some(repo) = plugin.source.strip_prefix("github:") {
+        return std::fs::read_to_string(crate::plugin_manager::source_path(dir, repo)?)
+            .with_context(|| format!("reading GitHub plugin {repo}"));
+    }
     if let Some(path) = file_path(plugin, dir) {
         return std::fs::read_to_string(path)
             .with_context(|| format!("reading plugin {}", plugin.name));
@@ -422,6 +429,36 @@ pub async fn run(
         lua.create_function(move |_, (name, event): (String, String)| {
             s.observe(config::Notification { name, event })
                 .map_err(mlua::Error::external)
+        })?,
+    )?;
+    bar.set(
+        "wm",
+        lua.create_async_function(|lua, command: String| async move {
+            let value = crate::wm::request(&command)
+                .await
+                .map_err(mlua::Error::external)?;
+            lua.to_value(&value)
+        })?,
+    )?;
+    bar.set(
+        "utility_status",
+        lua.create_async_function(|lua, (kind, options): (String, Value)| async move {
+            let options: serde_json::Value = lua.from_value(options)?;
+            let data = serde_json::json!({"kind":kind,"options":options});
+            let value = crate::native::sample("utility".into(), data.to_string())
+                .await
+                .map_err(mlua::Error::external)?;
+            lua.to_value(&value)
+        })?,
+    )?;
+    bar.set(
+        "show_utility",
+        lua.create_function(|lua, (kind, options): (String, Value)| {
+            let mut options: serde_json::Value = lua.from_value(options)?;
+            if options.is_null() {
+                options = serde_json::json!({});
+            }
+            crate::native::show_utility(&kind, &options).map_err(mlua::Error::external)
         })?,
     )?;
     bar.set(

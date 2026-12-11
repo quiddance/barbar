@@ -5,12 +5,15 @@ use std::{collections::HashSet, path::Path};
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
+    pub wm: crate::wm::config::Config,
     pub theme: String,
     #[serde(skip)]
     pub theme_data: crate::theme::Theme,
     pub calendar_app: String,
     pub bar: Bar,
     pub items: Vec<Item>,
+    pub widgets: std::collections::BTreeMap<String, serde_json::Value>,
+    pub layout: Vec<String>,
     pub plugins: Vec<Plugin>,
     pub auto_reload: bool,
     pub notifications: Vec<Notification>,
@@ -20,11 +23,14 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
+            wm: Default::default(),
             theme: "default".into(),
             theme_data: Default::default(),
             calendar_app: "com.apple.iCal".into(),
             bar: Default::default(),
             items: vec![],
+            widgets: Default::default(),
+            layout: vec![],
             plugins: vec![],
             auto_reload: false,
             notifications: vec![],
@@ -61,6 +67,8 @@ pub struct Bar {
     pub margin: f64,
     pub offset: f64,
     pub padding: f64,
+    pub padding_top: f64,
+    pub padding_bottom: f64,
     pub gap: f64,
     pub corner_radius: f64,
     pub background: String,
@@ -77,6 +85,7 @@ pub struct Bar {
     pub border_color: String,
     pub border_width: f64,
     pub show_in_fullscreen: bool,
+    pub show_settings_button: bool,
     pub overflow: String,
     pub display_overrides: std::collections::BTreeMap<u32, serde_json::Value>,
 }
@@ -88,6 +97,8 @@ impl Default for Bar {
             margin: 8.,
             offset: 4.,
             padding: 10.,
+            padding_top: 0.,
+            padding_bottom: 0.,
             gap: 6.,
             corner_radius: 10.,
             background: crate::theme::default_color("background"),
@@ -104,6 +115,7 @@ impl Default for Bar {
             border_color: crate::theme::default_color("transparent"),
             border_width: 0.,
             show_in_fullscreen: false,
+            show_settings_button: true,
             overflow: "shrink".into(),
             display_overrides: Default::default(),
         }
@@ -114,12 +126,17 @@ impl Default for Bar {
 #[serde(default, deny_unknown_fields)]
 pub struct Item {
     #[serde(skip)]
+    pub theme_colors: std::collections::BTreeMap<String, String>,
+    #[serde(skip)]
     pub owner_order: usize,
     pub name: String,
+    pub display_name: String,
     pub position: String,
     pub kind: String,
     pub icon: String,
+    pub show_icon: bool,
     pub label: String,
+    pub detail: String,
     pub color: Option<String>,
     pub background: Option<String>,
     pub highlight: bool,
@@ -127,7 +144,9 @@ pub struct Item {
     pub highlight_color: String,
     pub highlight_background: String,
     pub drawing: bool,
+    pub collapsed: bool,
     pub clickable: bool,
+    pub hoverable: bool,
     pub width: f64,
     pub display: u32,
     pub value: f64,
@@ -158,11 +177,15 @@ impl Default for Item {
     fn default() -> Self {
         Self {
             owner_order: 0,
+            theme_colors: Default::default(),
             name: String::new(),
+            display_name: String::new(),
             position: "left".into(),
             kind: "item".into(),
             icon: String::new(),
+            show_icon: true,
             label: String::new(),
+            detail: String::new(),
             color: None,
             background: None,
             highlight: false,
@@ -170,7 +193,9 @@ impl Default for Item {
             highlight_color: crate::theme::default_color("accent"),
             highlight_background: crate::theme::default_color("selection"),
             drawing: true,
+            collapsed: false,
             clickable: false,
+            hoverable: false,
             width: 0.,
             display: 0,
             value: 0.,
@@ -327,6 +352,10 @@ impl Item {
 
     pub fn validate(&self) -> Result<()> {
         ensure!(
+            self.name != crate::plugin_manager::INDICATOR,
+            "item name is reserved for plugin updates"
+        );
+        ensure!(
             !self.name.is_empty() && self.name.len() <= 256,
             "item name must be 1–256 bytes"
         );
@@ -344,10 +373,25 @@ impl Item {
             self.name
         );
         ensure!(
-            ["item", "graph", "slider", "bracket", "space", "alias"].contains(&self.kind.as_str()),
+            [
+                "item", "graph", "slider", "bracket", "group", "space", "alias"
+            ]
+            .contains(&self.kind.as_str()),
             "invalid kind for {}",
             self.name
         );
+        ensure!(
+            self.display_name.len() <= 256,
+            "widget display name too long"
+        );
+        ensure!(self.detail.len() <= 256, "item detail exceeds 256 bytes");
+        if self.kind == "group" {
+            let unique: std::collections::BTreeSet<_> = self.members.iter().collect();
+            ensure!(
+                unique.len() == self.members.len() && !self.members.contains(&self.name),
+                "group members must be unique and cannot include itself"
+            );
+        }
         ensure!(
             self.kind != "alias" || !self.alias.owner.is_empty() || self.alias.window_id > 0,
             "alias requires owner or window_id"
@@ -473,13 +517,47 @@ impl Item {
     }
 }
 
+pub const WIDGET_STYLE_KEYS: &[&str] = &[
+    "position",
+    "drawing",
+    "collapsed",
+    "icon",
+    "image",
+    "show_icon",
+    "color",
+    "background",
+    "icon_style",
+    "label_style",
+    "padding_left",
+    "padding_right",
+    "corner_radius",
+    "border_color",
+    "border_width",
+    "image_size",
+    "opacity",
+    "hover_color",
+    "highlight_color",
+    "highlight_background",
+];
+
+pub fn style_widget(item: &mut Item, style: &serde_json::Value) -> Result<()> {
+    let owner = item.owner_order;
+    let theme_colors = item.theme_colors.clone();
+    let mut value = serde_json::to_value(&*item)?;
+    crate::state::merge(&mut value, style);
+    *item = serde_json::from_value(value)?;
+    item.owner_order = owner;
+    item.theme_colors = theme_colors;
+    item.validate()
+}
+
 impl Config {
     #[cfg(test)]
     pub fn parse(s: &str) -> Result<Self> {
         Self::parse_in(s, None)
     }
 
-    fn parse_in(s: &str, dir: Option<&Path>) -> Result<Self> {
+    pub(crate) fn parse_in(s: &str, dir: Option<&Path>) -> Result<Self> {
         let mut value =
             serde_json::to_value(toml::from_str::<toml::Table>(s).context("invalid TOML config")?)?;
         let name = value
@@ -487,18 +565,42 @@ impl Config {
             .and_then(|v| v.as_str())
             .unwrap_or("default");
         let theme = crate::theme::Theme::load(name, dir)?;
+        let mut wm = serde_json::to_value(crate::wm::config::Config::default())?;
+        if let Some(overrides) = value.get("wm") {
+            crate::state::merge(&mut wm, overrides);
+        }
+        value["wm"] = wm;
         theme.apply(&mut value)?;
         if let Some(plugins) = value.get_mut("plugins").and_then(|v| v.as_array_mut()) {
             for plugin in plugins {
                 let interval = match plugin["source"].as_str().unwrap_or("") {
                     "builtin:clock" | "builtin:time" => 1000,
-                    "builtin:date" => 60_000,
-                    "builtin:disc" | "builtin:disk" | "builtin:aerospace" => 10_000,
+                    "builtin:date" | "builtin:world_clocks" | "builtin:weather" => 60_000,
+                    "builtin:network" | "builtin:timer" | "builtin:awake" => 1000,
+                    "builtin:disc" | "builtin:disk" | "builtin:aerospace" | "builtin:wm" => 10_000,
                     "builtin:bluetooth" => 15_000,
+                    "builtin:temperature" => 2_000,
                     _ => 0,
                 };
                 if let Some(map) = plugin.as_object_mut() {
                     map.entry("interval_ms").or_insert(interval.into());
+                    let defaults = match map.get("source").and_then(|v| v.as_str()).unwrap_or("") {
+                        "builtin:temperature" => serde_json::json!({"fahrenheit":false}),
+                        "builtin:weather" => serde_json::json!({"city":"", "fahrenheit":false}),
+                        "builtin:world_clocks" => {
+                            serde_json::json!({"zones":"", "show_time":false})
+                        }
+                        _ => serde_json::json!({}),
+                    };
+                    if let Some(settings) = map
+                        .entry("settings")
+                        .or_insert(serde_json::json!({}))
+                        .as_object_mut()
+                    {
+                        for (key, value) in defaults.as_object().unwrap() {
+                            settings.entry(key.clone()).or_insert(value.clone());
+                        }
+                    }
                 }
             }
         }
@@ -517,12 +619,36 @@ impl Config {
     }
 
     pub fn validate(&self) -> Result<()> {
+        self.wm.validate()?;
         ensure!(
             !self.calendar_app.is_empty()
                 && self.calendar_app.len() <= 256
                 && !self.calendar_app.contains('\0'),
             "invalid calendar_app"
         );
+        ensure!(self.widgets.len() <= 512, "too many widget styles");
+        let mut layout_names = HashSet::new();
+        ensure!(
+            self.layout.len() <= 512
+                && self.layout.iter().all(|name| !name.is_empty()
+                    && name.len() <= 256
+                    && name != crate::plugin_manager::INDICATOR
+                    && layout_names.insert(name)),
+            "layout must contain unique widget names (up to 512)"
+        );
+        for (name, style) in &self.widgets {
+            ensure!(
+                style.as_object().is_some_and(|s| s
+                    .keys()
+                    .all(|key| WIDGET_STYLE_KEYS.contains(&key.as_str()))),
+                "widget {name} contains an unsupported appearance property"
+            );
+            let mut item = Item {
+                name: name.clone(),
+                ..Default::default()
+            };
+            style_widget(&mut item, style)?;
+        }
         let b = &self.bar;
         let mut defaults = self.theme_data.item.clone();
         defaults
@@ -555,6 +681,8 @@ impl Config {
             b.margin,
             b.offset,
             b.padding,
+            b.padding_top,
+            b.padding_bottom,
             b.gap,
             b.corner_radius,
             b.border_width,
@@ -623,6 +751,9 @@ impl Config {
         }
         names.clear();
         for p in &self.plugins {
+            if let Some(repo) = p.source.strip_prefix("github:") {
+                crate::plugin_manager::repository(repo)?;
+            }
             ensure!(
                 !p.name.is_empty() && p.name.len() <= 256 && names.insert(&p.name),
                 "empty or duplicate plugin name"
@@ -649,9 +780,11 @@ pub const BUILTINS: &[&str] = &[
     "clock",
     "battery",
     "aerospace",
+    "wm",
     "volume",
     "media",
     "spaces",
+    "spotify",
     "command",
     "cpu",
     "memory",
@@ -662,6 +795,13 @@ pub const BUILTINS: &[&str] = &[
     "time",
     "date",
     "radio",
+    "utility",
+    "network",
+    "awake",
+    "timer",
+    "weather",
+    "world_clocks",
+    "temperature",
 ];
 
 pub fn builtin(name: &str) -> Option<&'static str> {
@@ -669,8 +809,10 @@ pub fn builtin(name: &str) -> Option<&'static str> {
         "clock" => Some(include_str!("../plugins/clock.lua")),
         "battery" => Some(include_str!("../plugins/battery.lua")),
         "aerospace" => Some(include_str!("../plugins/aerospace.lua")),
+        "wm" => Some(include_str!("../plugins/wm.lua")),
         "volume" => Some(include_str!("../plugins/volume.lua")),
         "media" => Some(include_str!("../plugins/media.lua")),
+        "spotify" => Some(include_str!("../plugins/spotify.lua")),
         "spaces" => Some(include_str!("../plugins/spaces.lua")),
         "command" => Some(include_str!("../plugins/command.lua")),
         "cpu" => Some(include_str!("../plugins/cpu.lua")),
@@ -682,6 +824,14 @@ pub fn builtin(name: &str) -> Option<&'static str> {
         "time" => Some(include_str!("../plugins/time.lua")),
         "date" => Some(include_str!("../plugins/date.lua")),
         "radio" => Some(include_str!("../plugins/radio.lua")),
+        "utility" => Some(include_str!("../plugins/utility.lua")),
+        "network" => Some(include_str!("../plugins/network.lua")),
+        "awake" => Some(include_str!("../plugins/awake.lua")),
+        "timer" => Some(include_str!("../plugins/timer.lua")),
+        "weather" => Some(include_str!("../plugins/weather.lua")),
+        "world_clocks" => Some(include_str!("../plugins/world_clocks.lua")),
+        "temperature" => Some(include_str!("../plugins/temperature.lua")),
+
         _ => None,
     }
 }
@@ -689,6 +839,48 @@ pub fn builtin(name: &str) -> Option<&'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn settings_button_is_visible_by_default_and_can_be_hidden() {
+        assert!(Config::parse("").unwrap().bar.show_settings_button);
+        assert!(
+            !Config::parse("[bar]\nshow_settings_button=false")
+                .unwrap()
+                .bar
+                .show_settings_button
+        );
+        assert!(Config::parse("[bar]\nshow_settings_button='no'").is_err());
+        assert!(crate::theme::Theme::parse("test", "[bar]\nshow_settings_button=false").is_err());
+    }
+
+    #[test]
+    fn widget_styles_validate_and_resolve_theme_colors() {
+        let config = Config::parse("[widgets.time]\nshow_icon=false\npadding_left=12\nbackground='@accent/30'\n[widgets.time.label_style]\ncolor='@foreground'\nfont='Symbols Nerd Font Mono'").unwrap();
+        assert_eq!(
+            config.widgets["time"]["label_style"]["color"],
+            config.theme_data.palette["foreground"]
+        );
+        assert!(
+            config.widgets["time"]["background"]
+                .as_str()
+                .unwrap()
+                .starts_with('#')
+        );
+        for invalid in [
+            "label='changed content'",
+            "show_icon='no'",
+            "padding_left=-1",
+            "background='#oops'",
+            "icon_style={color='red'}",
+            "label_style={typo=1}",
+        ] {
+            assert!(
+                Config::parse(&format!("[widgets.time]\n{invalid}")).is_err(),
+                "{invalid}"
+            );
+        }
+        assert!(Config::parse("[widgets.'']\nshow_icon=false").is_err());
+    }
 
     #[test]
     fn defaults_and_example_are_valid() {
@@ -713,6 +905,9 @@ mod tests {
         for s in [
             "[bar]\nheigth = 32",
             "[bar]\nheight = nan",
+            "[bar]\npadding_top = -1",
+            "[bar]\npadding_bottom = nan",
+            "[bar]\npadding_bottom = 257",
             "[bar]\nbackground = '#oops'",
             "[[items]]\nname='x'\n[[items]]\nname='x'",
             "[[plugins]]\nname='x'\nsource='builtin:nope'",
@@ -724,9 +919,14 @@ mod tests {
 
     #[test]
     fn display_overrides_popups_and_styles_are_checked() {
-        Config::parse("[bar.display_overrides.2]\nheight=40\nblur=true").unwrap();
+        let config = Config::parse("[bar]\nheight=32\npadding_top=8\npadding_bottom=8\n[bar.display_overrides.2]\nheight=40\nblur=true\npadding_top=4").unwrap();
+        assert_eq!(
+            config.bar.height + config.bar.padding_top + config.bar.padding_bottom,
+            48.
+        );
         for config in [
             "[bar.display_overrides.2]\nheight=-1",
+            "[bar.display_overrides.2]\npadding_top=-1",
             "[bar.display_overrides.2]\nheigth=30",
             "[[items]]\nname='x'\nopacity=2",
             "[[items]]\nname='x'\n[items.graph]\nhistory=0",

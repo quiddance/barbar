@@ -2,10 +2,13 @@ mod config;
 mod ipc;
 mod native;
 mod plugin;
+mod plugin_manager;
 mod process;
 mod service;
+mod settings;
 mod state;
 mod theme;
+mod wm;
 
 use anyhow::{Context, Result, ensure};
 use clap::{Parser, Subcommand};
@@ -26,6 +29,27 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Install GitHub plugins and manage their updates.
+    Plugin {
+        #[command(subcommand)]
+        action: plugin_manager::Action,
+    },
+    /// Open native settings for the default configuration.
+    Settings,
+    /// Control the optional built-in window manager; use simulate for a safe demo.
+    Wm {
+        #[arg(trailing_var_arg = true)]
+        action: Vec<String>,
+    },
+    #[command(hide = true)]
+    NativeWm {
+        #[arg(long)]
+        recover: bool,
+    },
+    #[command(hide = true)]
+    NativeFanSession {
+        socket: String,
+    },
     #[command(hide = true)]
     NativeBluetooth {
         #[arg(value_parser=["status", "scan", "power:on", "power:off"])]
@@ -209,6 +233,7 @@ async fn supervisor(
         }
         let result = state.activate(&stage).map_err(|e| e.to_string());
         plugins = next.activate();
+        wm::configure(config_path.clone(), bundle.0.clone());
         *active.write().unwrap() = bundle.clone();
         native::watch_paths(&watched_paths(&config_path, &bundle));
         let _ = ack.send(result);
@@ -231,6 +256,45 @@ fn main() -> Result<()> {
     let service_config = cli.config.clone();
     let config_path = config_path(cli.config);
     let command = cli.command.unwrap_or(Command::Run { headless: false });
+    if matches!(command, Command::Settings) {
+        ensure!(
+            !explicit_config,
+            "settings edits the default config; omit --config"
+        );
+        return settings::run();
+    }
+    if let Command::NativeWm { recover } = command {
+        return wm::run(&config_path, recover);
+    }
+    if let Command::Wm { ref action } = command {
+        if action == &["doctor"] {
+            let mut data = if ipc::socket_path()?.exists() {
+                tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()?
+                    .block_on(ipc::request(json!({"command":"wm","action":"doctor"})))?
+            } else {
+                let mut value = wm::doctor()?;
+                value["context"] = json!("cli-only; permission may differ from the running app");
+                value
+            };
+            if data.get("context").is_none() {
+                data["context"] = json!("running Barbar app");
+            }
+            println!("{}", serde_json::to_string_pretty(&data)?);
+            return Ok(());
+        }
+        if action == &["recover"] {
+            return wm::run(&config_path, true);
+        }
+        if action == &["simulate"] {
+            println!("{}", serde_json::to_string_pretty(&wm::simulate()?)?);
+            return Ok(());
+        }
+    }
+    if let Command::NativeFanSession { socket } = command {
+        return native::fan_session(&socket);
+    }
     if let Command::NativeBluetooth { operation } = command {
         println!("{}", native::bluetooth_helper(&operation)?);
         return Ok(());
@@ -273,7 +337,17 @@ fn main() -> Result<()> {
         tokio::runtime::Builder::new_current_thread()
     };
     let runtime = builder.enable_all().build()?;
+    if let Command::Plugin { action } = command {
+        initial_bundle(&config_path, explicit_config)?;
+        let result = runtime.block_on(plugin_manager::handle(
+            plugin_manager::request(action),
+            &config_path,
+        ))?;
+        println!("{}", serde_json::to_string_pretty(&result)?);
+        return Ok(());
+    }
     if let Command::Run { headless } = command {
+        settings::use_config(config_path.clone());
         let bundle = initial_bundle(&config_path, explicit_config)?;
         let state = state::State::new(&bundle.0);
         native::initialize(state.clone());
@@ -301,7 +375,14 @@ fn main() -> Result<()> {
             .block_on(start_plugins(bundle.clone(), &state))?
             .activate();
         native::watch_paths(&watched_paths(&config_path, &bundle));
+        if !headless {
+            wm::start(config_path.clone(), bundle.0.clone(), state.clone());
+        }
         let active = std::sync::Arc::new(std::sync::RwLock::new(bundle));
+        runtime.spawn(plugin_manager::background(
+            config_path.clone(),
+            state.clone(),
+        ));
         runtime.spawn(watch_config(
             config_path.clone(),
             state.clone(),
@@ -330,6 +411,7 @@ fn main() -> Result<()> {
                 tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
                     .expect("SIGTERM handler");
             tokio::select! { _ = tokio::signal::ctrl_c() => (), _ = term.recv() => (), _ = shutdown.changed() => () }
+            wm::stop().await;
             native::stop();
             let _ = quit_tx.send(());
         });
@@ -360,6 +442,9 @@ fn main() -> Result<()> {
     }
     let value: Value = match command {
         Command::Query => json!({"command":"query"}),
+        Command::Wm { action } => {
+            json!({"command":"wm", "action":if action.is_empty() {"query".into()} else {action.join(" ")}})
+        }
         Command::Set { item, patch } => {
             json!({"command":"set", "item":item, "patch":serde_json::from_str::<Value>(&patch).context("invalid JSON patch")?})
         }

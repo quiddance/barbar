@@ -70,7 +70,7 @@ jobs:
           for archive in dist/Barbar-*.zip; do
             rm -rf "$signing_directory/Barbar.app"
             ditto -x -k "$archive" "$signing_directory"
-            codesign --force --deep --options runtime --timestamp --keychain "$signing_keychain" --sign "$SIGNING_IDENTITY" "$signing_directory/Barbar.app"
+            python3 scripts/sign_app.py --release --identity "$SIGNING_IDENTITY" --keychain "$signing_keychain" --team "$APPLE_TEAM_ID" "$signing_directory/Barbar.app"
             ditto -c -k --keepParent "$signing_directory/Barbar.app" "$archive"
             xcrun notarytool submit "$archive" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
             xcrun stapler staple "$signing_directory/Barbar.app"

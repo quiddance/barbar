@@ -59,6 +59,10 @@ bar = {
 assert(load(AEROSPACE_SOURCE))()
 handlers.init()
 assert(#watched == 1)
+assert(items["aerospace.spaces"].kind == "group")
+assert(items["aerospace.spaces"].display_name == "AeroSpace Spaces")
+assert(#items["aerospace.spaces"].members == 3)
+assert(items["aerospace.spaces"].members[1] == "aerospace.space.1")
 assert(items["aerospace.space.1"].display == 2)
 assert(items["aerospace.space.1"].highlight)
 assert(items["aerospace.space.1"].clickable)
@@ -88,6 +92,7 @@ assert(#items["aerospace.active"].popup == 0)
 table.remove(workspaces, 2)
 handlers.tick()
 assert(items["aerospace.space.web & chat"] == nil)
+for _, name in ipairs(items["aerospace.spaces"].members) do assert(name ~= "aerospace.space.web & chat") end
 assert(order[#order] == "aerospace.active")
 online = false
 handlers.tick()
@@ -98,3 +103,12 @@ assert(items["aerospace.space.1"].drawing)
 has_stream = false
 handlers.init()
 assert(#watched == 1, "legacy AeroSpace must not spawn an unsupported stream")
+
+bar.settings.show_apps = false
+handlers.tick()
+assert(items["aerospace.space.1"].width == 26, "compact workspaces must be square at the default 32-point bar height")
+assert(items["aerospace.space.1"].icon_style.width == 26 and items["aerospace.space.1"].icon_style.align == "center")
+assert(items["aerospace.space.1"].padding_left == 0 and items["aerospace.space.1"].padding_right == 0)
+bar.settings.show_apps = true
+handlers.tick()
+assert(items["aerospace.space.1"].width == 0 and items["aerospace.space.1"].icon_style.width == 0)

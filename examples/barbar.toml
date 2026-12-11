@@ -5,6 +5,8 @@ calendar_app = "com.apple.iCal" # App name, path, or bundle identifier.
 
 [bar]
 height = 32
+padding_top = 0 # Added outside the content row; widget backgrounds keep their height.
+padding_bottom = 0
 displays = "all"
 show_in_fullscreen = false
 
@@ -49,9 +51,31 @@ name = "battery"
 source = "builtin:battery"
 
 [[plugins]]
+name = "spotify"
+source = "builtin:spotify"
+
+[[plugins]]
 name = "date"
 source = "builtin:date"
 
 [[plugins]]
 name = "time"
 source = "builtin:time"
+
+# More official utilities are available in Settings → Plugins → Add Official Plugin:
+# volume, network, awake, timer, weather, world_clocks, temperature.
+# Weather detects location with permission or accepts a city override.
+# World Clocks starts empty; use Add Time Zone in Settings to configure it.
+# Keep a widget available in overflow with [widgets.NAME] collapsed = true.
+
+# Optional built-in window manager. Existing AeroSpace users can leave this off.
+[wm]
+enabled = false
+remember_app_workspaces = true
+# Configure in Settings → Windows. See docs/window-manager.md for shortcuts.
+
+# Floating-window exceptions (WM remains disabled unless wm.enabled is true).
+# [wm.floating]
+# automatic = true
+# apps = ["com.apple.systempreferences"]
+# tiled_apps = []

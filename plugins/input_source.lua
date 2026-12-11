@@ -1,5 +1,5 @@
 local name = bar.settings.item or bar.name
-bar.add({name=name, position="right", icon="symbol:keyboard", label="…"})
+bar.add({name=name, position="right", icon="symbol:keyboard", show_icon=bar.settings.show_icon == true, label="…"})
 local function update(source)
     if not source then return end
     local label = bar.settings.full_name and source.name or string.upper(source.language ~= "" and source.language or source.name)

@@ -13,10 +13,15 @@ pub struct Event {
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
 pub struct Snapshot {
+    #[serde(skip_serializing)]
+    pub plugin_names: Vec<String>,
+    pub plugin_updates: usize,
     pub theme: crate::theme::Theme,
     pub calendar_app: String,
     pub bar: Bar,
     pub items: Vec<Item>,
+    pub widgets: std::collections::BTreeMap<String, Value>,
+    pub layout: Vec<String>,
     pub notifications: Vec<Notification>,
     pub animations: Vec<Animation>,
     pub detectors: Vec<String>,
@@ -38,9 +43,16 @@ pub struct State {
     owner_order: usize,
     inner: Arc<RwLock<Arc<RwLock<Snapshot>>>>,
     sensors: Arc<RwLock<std::collections::BTreeMap<String, Value>>>,
+    preview: Arc<RwLock<Option<AppearancePreview>>>,
     pub changed: watch::Sender<u64>,
     pub events: broadcast::Sender<Event>,
     pub shutdown: watch::Sender<bool>,
+}
+
+struct AppearancePreview {
+    session: String,
+    expires: std::time::Instant,
+    config: Config,
 }
 
 impl State {
@@ -48,10 +60,14 @@ impl State {
         Self {
             owner_order: 0,
             inner: Arc::new(RwLock::new(Arc::new(RwLock::new(Snapshot {
+                plugin_names: config.plugins.iter().map(|p| p.name.clone()).collect(),
+                plugin_updates: 0,
                 theme: config.theme_data.clone(),
                 calendar_app: config.calendar_app.clone(),
                 bar: config.bar.clone(),
                 items: config.items.clone(),
+                widgets: config.widgets.clone(),
+                layout: config.layout.clone(),
                 notifications: config.notifications.clone(),
                 animations: vec![],
                 detectors: config
@@ -72,6 +88,7 @@ impl State {
                     .collect(),
             })))),
             sensors: Default::default(),
+            preview: Default::default(),
             changed: watch::channel(0).0,
             events: broadcast::channel(128).0,
             shutdown: watch::channel(false).0,
@@ -80,6 +97,104 @@ impl State {
 
     pub fn snapshot(&self) -> Snapshot {
         self.inner.read().unwrap().read().unwrap().clone()
+    }
+
+    pub fn preview(&self, session: &str, config: Option<Config>) -> Result<()> {
+        ensure!(
+            !session.is_empty() && session.len() <= 128,
+            "invalid preview session"
+        );
+        if let Some(config) = &config {
+            config.validate()?;
+        }
+        let mut preview = self.preview.write().unwrap();
+        if let Some(active) = preview.as_ref()
+            && active.session != session
+            && active.expires > std::time::Instant::now()
+        {
+            ensure!(
+                config.is_none(),
+                "Another Settings window is previewing changes. Close its preview first."
+            );
+            return Ok(());
+        }
+        *preview = config.map(|config| AppearancePreview {
+            session: session.into(),
+            expires: std::time::Instant::now() + std::time::Duration::from_secs(20),
+            config,
+        });
+        self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        Ok(())
+    }
+
+    pub fn expire_preview(&self) {
+        let mut preview = self.preview.write().unwrap();
+        if preview
+            .as_ref()
+            .is_some_and(|p| p.expires <= std::time::Instant::now())
+        {
+            *preview = None;
+            self.changed.send_modify(|n| *n = n.wrapping_add(1));
+        }
+    }
+
+    pub fn appearance_snapshot(&self) -> Result<Snapshot> {
+        let mut snapshot = self.snapshot();
+        let preview = self.preview.read().unwrap();
+        if let Some(preview) = preview
+            .as_ref()
+            .filter(|p| p.expires > std::time::Instant::now())
+        {
+            let config = &preview.config;
+            // Only replace inherited defaults; preserve the plugin's current values and content.
+            fn inherit(current: &mut Value, old: &Value, new: &Value) {
+                if current == old {
+                    *current = new.clone();
+                } else if let (Some(current), Some(old), Some(new)) =
+                    (current.as_object_mut(), old.as_object(), new.as_object())
+                {
+                    for (key, value) in current {
+                        if let (Some(old), Some(new)) = (old.get(key), new.get(key)) {
+                            inherit(value, old, new);
+                        }
+                    }
+                }
+            }
+            for item in snapshot.items.iter_mut().chain(
+                snapshot
+                    .animations
+                    .iter_mut()
+                    .flat_map(|a| [&mut a.from, &mut a.to]),
+            ) {
+                let mut value = serde_json::to_value(&*item)?;
+                inherit(&mut value, &snapshot.theme.item, &config.theme_data.item);
+                for (path, reference) in &item.theme_colors {
+                    if let Some(color) = value.pointer_mut(path) {
+                        *color = reference.clone().into();
+                    }
+                }
+                snapshot
+                    .theme
+                    .resolve_except(&mut value, &config.theme_data.palette)?;
+                config.theme_data.resolve(&mut value)?;
+                if let Some(configured) = config.items.iter().find(|i| i.name == item.name) {
+                    let configured = serde_json::to_value(configured)?;
+                    for key in crate::config::WIDGET_STYLE_KEYS {
+                        value[*key] = configured[*key].clone();
+                    }
+                }
+                let owner = item.owner_order;
+                let theme_colors = item.theme_colors.clone();
+                *item = serde_json::from_value(value)?;
+                item.owner_order = owner;
+                item.theme_colors = theme_colors;
+            }
+            snapshot.bar = config.bar.clone();
+            snapshot.widgets = config.widgets.clone();
+            snapshot.layout = config.layout.clone();
+            snapshot.theme = config.theme_data.clone();
+        }
+        Ok(snapshot)
     }
 
     pub fn with_owner(mut self, order: usize) -> Self {
@@ -130,7 +245,9 @@ impl State {
         let mut defaults = theme.item.clone();
         merge(&mut defaults, &value);
         theme.resolve(&mut defaults)?;
-        self.add(serde_json::from_value(defaults)?)
+        let mut item: Item = serde_json::from_value(defaults)?;
+        crate::theme::track_colors(&value, &mut item.theme_colors);
+        self.add(item)
     }
 
     pub fn add(&self, mut item: Item) -> Result<()> {
@@ -165,6 +282,7 @@ impl State {
     }
 
     pub fn set(&self, name: &str, mut patch: Value) -> Result<()> {
+        let source = patch.clone();
         self.update(|s| {
             s.theme.resolve(&mut patch)?;
             let Value::Object(patch) = patch else {
@@ -178,6 +296,8 @@ impl State {
                 merge(&mut value, &Value::Object(patch.clone()));
                 let mut next: Item = serde_json::from_value(value)?;
                 next.owner_order = item.owner_order;
+                next.theme_colors = item.theme_colors.clone();
+                crate::theme::track_colors(&source, &mut next.theme_colors);
                 next.validate()?;
                 *item = next;
                 matched = true;
@@ -441,11 +561,15 @@ impl State {
                 calendar_app: snapshot.calendar_app.clone(),
                 bar: snapshot.bar.clone(),
                 items: snapshot.items.clone(),
+                widgets: snapshot.widgets.clone(),
+                layout: snapshot.layout.clone(),
                 notifications: snapshot.notifications.clone(),
                 ..Default::default()
             })
             .with_owner(self.owner_order);
             candidate.update(|s| {
+                s.plugin_names = snapshot.plugin_names.clone();
+                s.plugin_updates = snapshot.plugin_updates;
                 s.animations = snapshot.animations.clone();
                 s.detectors = snapshot.detectors.clone();
                 Ok(())
@@ -471,12 +595,15 @@ impl State {
         stage.events = self.events.clone();
         stage.changed = self.changed.clone();
         stage.sensors = self.sensors.clone();
+        stage.preview = self.preview.clone();
         stage
     }
 
     pub fn activate(&self, stage: &State) -> Result<()> {
-        let snapshot = stage.snapshot();
+        *self.preview.write().unwrap() = None;
+        let mut snapshot = stage.snapshot();
         self.update(|s| {
+            snapshot.plugin_updates = s.plugin_updates;
             *s = snapshot;
             Ok(())
         })?;
@@ -523,6 +650,79 @@ fn selector(name: &str) -> Result<Selector<'_>> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preview_re_resolves_plugin_tokens_without_recoloring_literal_overrides() {
+        let base = crate::config::Config::default();
+        let state = super::State::new(&base);
+        state.add_value(serde_json::json!({"name":"track", "color":"@foreground", "icon_style":{"color":"@muted/80"}})).unwrap();
+        let light = crate::config::Config::parse("theme='light'").unwrap();
+        state.preview("test", Some(light.clone())).unwrap();
+        let item = &state.appearance_snapshot().unwrap().items[0];
+        assert_eq!(
+            item.color.as_deref(),
+            Some(light.theme_data.palette["foreground"].as_str())
+        );
+        assert_eq!(item.icon_style.color.as_deref(), Some("#626e83cc"));
+        state
+            .set(
+                "track",
+                serde_json::json!({"label":"Paused", "color":"@muted"}),
+            )
+            .unwrap();
+        state.batch(vec![]).unwrap();
+        assert_eq!(
+            state.appearance_snapshot().unwrap().items[0]
+                .color
+                .as_deref(),
+            Some(light.theme_data.palette["muted"].as_str())
+        );
+        // An explicit hex matching the old palette is still an intentional override.
+        let literal = base.theme_data.palette["foreground"].clone();
+        state
+            .set(
+                "track",
+                serde_json::json!({"color":literal,"icon_style":{"color":null}}),
+            )
+            .unwrap();
+        let item = &state.appearance_snapshot().unwrap().items[0];
+        assert_eq!(item.color.as_deref(), Some(literal.as_str()));
+        assert_eq!(item.icon_style.color, None);
+        assert!(state.snapshot().items[0].theme_colors.is_empty());
+        state.preview("test", None).unwrap();
+        assert_eq!(state.appearance_snapshot().unwrap(), state.snapshot());
+    }
+
+    #[test]
+    fn appearance_preview_is_leased_isolated_and_preserves_plugin_updates() {
+        let base = crate::config::Config::parse("[[items]]\nname='cpu'\nlabel='10%'").unwrap();
+        let state = super::State::new(&base);
+        let candidate = crate::config::Config::parse(
+            "[bar]\nheight=48\n[widgets.cpu]\nbackground='#123456'\nposition='left'",
+        )
+        .unwrap();
+        state.preview("editor", Some(candidate.clone())).unwrap();
+        assert_eq!(state.appearance_snapshot().unwrap().bar.height, 48.);
+        assert_eq!(state.snapshot().bar.height, base.bar.height);
+        state
+            .set("cpu", serde_json::json!({"label":"20%"}))
+            .unwrap();
+        state.batch(vec![]).unwrap();
+        assert_eq!(state.appearance_snapshot().unwrap().items[0].label, "20%");
+        assert!(state.preview("other", Some(candidate.clone())).is_err());
+        state.preview("other", None).unwrap();
+        assert_eq!(state.appearance_snapshot().unwrap().bar.height, 48.);
+        state.preview("editor", None).unwrap();
+        assert_eq!(state.appearance_snapshot().unwrap(), state.snapshot());
+        assert_eq!(state.snapshot().items[0].label, "20%");
+        state.preview("editor", Some(candidate.clone())).unwrap();
+        state.preview.write().unwrap().as_mut().unwrap().expires = std::time::Instant::now();
+        state.expire_preview();
+        assert_eq!(state.appearance_snapshot().unwrap(), state.snapshot());
+        state.preview("editor", Some(candidate)).unwrap();
+        state.activate(&state.staged(&base)).unwrap();
+        assert!(state.preview.read().unwrap().is_none());
+    }
+
     use super::*;
 
     #[test]
@@ -563,6 +763,26 @@ mod tests {
         );
     }
     use serde_json::json;
+
+    #[test]
+    fn plugin_ownership_survives_batches() {
+        let config = Config::parse("[[plugins]]\nname='metrics'\nsource='builtin:cpu'").unwrap();
+        let state = State::new(&config).with_owner(1);
+        state
+            .batch(vec![Operation::Add {
+                item: json!({"name":"custom.cpu"}),
+            }])
+            .unwrap();
+        assert_eq!(state.snapshot().plugin_names, ["metrics"]);
+        assert_eq!(state.snapshot().items[0].owner_order, 1);
+        state
+            .batch(vec![Operation::Set {
+                item: "custom.cpu".into(),
+                patch: json!({"label":"42%"}),
+            }])
+            .unwrap();
+        assert_eq!(state.snapshot().plugin_names, ["metrics"]);
+    }
 
     #[test]
     fn mutations_are_validated_atomic_and_only_notify_on_change() {

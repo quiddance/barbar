@@ -18,20 +18,27 @@ static dispatch_queue_t sensorQueue;
 static NSMutableArray<dispatch_source_t> *fileSources;
 static dispatch_queue_t fileQueue;
 
+NSDictionary *bb_wifi_state(void) {
+    CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
+    BOOL powered = interface.powerOn;
+    NSInteger rssi = powered ? interface.rssiValue : 0;
+    return @{@"available":bb_bool(interface != nil), @"powered":bb_bool(powered), @"can_toggle":bb_bool(interface != nil),
+        @"ssid":interface.ssid ?: NSNull.null, @"interface":interface.interfaceName ?: @"", @"rssi":rssi < 0 ? @(rssi) : NSNull.null};
+}
+
 @interface BBWifi : NSObject <CWEventDelegate>
 - (void)refresh;
 @end
 @implementation BBWifi
 - (void)refresh {
     dispatch_async(sensorQueue, ^{ @autoreleasepool {
-    CWInterface *interface = CWWiFiClient.sharedWiFiClient.interface;
-    NSString *ssid = interface.ssid;
-    bb_emit(@"wifi.changed", @{@"available":bb_bool(interface != nil), @"powered":bb_bool(interface.powerOn), @"ssid":ssid ?: NSNull.null, @"interface":interface.interfaceName ?: @""});
+    bb_emit(@"wifi.changed", bb_wifi_state());
     }});
 }
 - (void)powerStateDidChangeForWiFiInterfaceWithName:(NSString *)name { [self refresh]; }
 - (void)ssidDidChangeForWiFiInterfaceWithName:(NSString *)name { [self refresh]; }
 - (void)linkDidChangeForWiFiInterfaceWithName:(NSString *)name { [self refresh]; }
+- (void)linkQualityDidChangeForWiFiInterfaceWithName:(NSString *)name rssi:(NSInteger)rssi transmitRate:(double)transmitRate { [self refresh]; }
 @end
 static BBWifi *wifi;
 
@@ -165,7 +172,7 @@ void bb_sensors_start(NSArray *detectors) {
     if ([detectors containsObject:@"wifi"]) {
     wifi = [BBWifi new];
     CWWiFiClient.sharedWiFiClient.delegate = wifi;
-    for (NSNumber *event in @[@(CWEventTypePowerDidChange), @(CWEventTypeSSIDDidChange), @(CWEventTypeLinkDidChange)]) [CWWiFiClient.sharedWiFiClient startMonitoringEventWithType:event.unsignedIntegerValue error:nil];
+    for (NSNumber *event in @[@(CWEventTypePowerDidChange), @(CWEventTypeSSIDDidChange), @(CWEventTypeLinkDidChange), @(CWEventTypeLinkQualityDidChange)]) [CWWiFiClient.sharedWiFiClient startMonitoringEventWithType:event.unsignedIntegerValue error:nil];
     [wifi refresh];
     }
     if ([detectors containsObject:@"audio"]) {

@@ -14,6 +14,8 @@ unsafe extern "C" {
     fn barbar_stop();
     fn barbar_watch_paths(json: *const std::ffi::c_char);
     fn barbar_set_volume(value: f64) -> i32;
+    fn barbar_fan_session(path: *const std::ffi::c_char) -> i32;
+    fn barbar_show_utility(kind: *const std::ffi::c_char, options: *const std::ffi::c_char);
     #[cfg(test)]
     fn barbar_image_fit(
         source_width: f64,
@@ -31,7 +33,7 @@ unsafe extern "C" {
 
 pub async fn sample(kind: String, argument: String) -> anyhow::Result<serde_json::Value> {
     anyhow::ensure!(
-        ["wifi", "bluetooth", "disc"].contains(&kind.as_str()),
+        ["wifi", "bluetooth", "disc", "utility"].contains(&kind.as_str()),
         "unknown sample"
     );
     anyhow::ensure!(
@@ -42,6 +44,24 @@ pub async fn sample(kind: String, argument: String) -> anyhow::Result<serde_json
         kind == "disc" || !argument.starts_with("power:"),
         "use set_radio_power to change radio power"
     );
+    if kind == "utility" {
+        let data: serde_json::Value = serde_json::from_str(&argument)?;
+        anyhow::ensure!(
+            data["options"].is_object()
+                && [
+                    "calendar",
+                    "volume",
+                    "network",
+                    "awake",
+                    "timer",
+                    "weather",
+                    "world_clocks",
+                    "temperature"
+                ]
+                .contains(&data["kind"].as_str().unwrap_or("")),
+            "invalid utility request"
+        );
+    }
     request(kind, argument).await
 }
 
@@ -280,13 +300,82 @@ pub fn update(state: &State) {
 }
 
 fn render_snapshot(state: &State) -> anyhow::Result<String> {
-    let mut snapshot = state.snapshot();
-    for item in &mut snapshot.items {
+    let mut snapshot = state.appearance_snapshot()?;
+    if snapshot.plugin_updates > 0 {
+        let mut value = snapshot.theme.item.clone();
+        crate::state::merge(
+            &mut value,
+            &serde_json::json!({
+                "name": crate::plugin_manager::INDICATOR, "position":"right",
+                "icon":"symbol:arrow.down.circle", "image_size":14,
+                "width":28, "padding_left":5, "padding_right":5,
+                "color":"@accent", "opacity":0.8, "clickable":true,
+                "drawing":true, "display":0, "kind":"item", "label":"", "image":""
+            }),
+        );
+        snapshot.theme.resolve(&mut value)?;
+        snapshot.items.push(serde_json::from_value(value)?);
+    }
+    let group_styles: Vec<_> = snapshot
+        .items
+        .iter()
+        .filter(|i| i.kind == "group")
+        .filter_map(|group| {
+            snapshot
+                .widgets
+                .get(&group.name)
+                .map(|style| (group.members.clone(), style.clone()))
+        })
+        .collect();
+    for (members, mut style) in group_styles {
+        if let Some(style) = style.as_object_mut() {
+            for key in [
+                "position",
+                "drawing",
+                "background",
+                "padding_left",
+                "padding_right",
+                "corner_radius",
+                "border_color",
+                "border_width",
+            ] {
+                style.remove(key);
+            }
+        }
+        for item in snapshot
+            .items
+            .iter_mut()
+            .filter(|i| members.contains(&i.name) && i.kind != "group")
+        {
+            crate::config::style_widget(item, &style)?;
+        }
+    }
+    for item in snapshot.items.iter_mut().chain(
+        snapshot
+            .animations
+            .iter_mut()
+            .flat_map(|a| [&mut a.from, &mut a.to]),
+    ) {
+        if let Some(style) = snapshot.widgets.get(&item.name) {
+            crate::config::style_widget(item, style)?;
+        }
+        if !item.show_icon {
+            item.icon.clear();
+            item.image.clear();
+            item.icon_style.width = 0.;
+            item.icon_style.padding = 0.;
+            item.icon_style.scroll = false;
+        }
         item.clickable = item.is_clickable();
     }
-    for animation in &mut snapshot.animations {
-        animation.from.clickable = animation.from.is_clickable();
-        animation.to.clickable = animation.to.is_clickable();
+    if !snapshot.layout.is_empty() {
+        snapshot.items.sort_by_key(|item| {
+            snapshot
+                .layout
+                .iter()
+                .position(|name| name == &item.name)
+                .unwrap_or(usize::MAX)
+        });
     }
     if snapshot.items.iter().any(|i| i.kind == "bracket") {
         let names: Vec<_> = snapshot.items.iter().map(|i| i.name.clone()).collect();
@@ -315,6 +404,151 @@ pub fn stop() {
 
 #[cfg(all(test, target_os = "macos"))]
 mod tests {
+    #[test]
+    fn groups_inherit_appearance_without_moving_or_replacing_member_content() {
+        let config = crate::config::Config::parse("[[items]]\nname='aerospace.spaces'\nkind='group'\nmembers=['space.1','space.2']\n[[items]]\nname='space.1'\nicon='1'\n[[items]]\nname='space.2'\nicon='2'\n[widgets.'aerospace.spaces']\nposition='right'\nbackground='#112233'\n[widgets.'aerospace.spaces'.icon_style]\ncolor='#abcdef'").unwrap();
+        let state = crate::state::State::new(&config);
+        let rendered: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(rendered["items"][0]["position"], "right");
+        assert_eq!(rendered["items"][1]["icon"], "1");
+        assert_eq!(rendered["items"][2]["icon_style"]["color"], "#abcdef");
+        assert_ne!(rendered["items"][1]["background"], "#112233");
+        assert_ne!(
+            state.snapshot().items[2].icon_style.color.as_deref(),
+            Some("#abcdef")
+        );
+        assert!(
+            crate::config::Config::parse("[[items]]\nname='g'\nkind='group'\nmembers=['g']")
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn saved_layout_and_visibility_survive_plugins_and_preview_cancel() {
+        use serde_json::json;
+        let config = crate::config::Config::parse("layout=['second','first']\n[widgets.second]\nposition='left'\n[widgets.first]\ndrawing=false").unwrap();
+        let state = crate::state::State::new(&config);
+        for name in ["first", "second", "third"] {
+            state
+                .add_value(json!({"name":name,"position":"right"}))
+                .unwrap();
+        }
+        state
+            .batch(vec![crate::state::Operation::Set {
+                item: "second".into(),
+                patch: json!({"position":"right","label":"updated"}),
+            }])
+            .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(value["items"][0]["name"], "second");
+        assert_eq!(value["items"][0]["position"], "left");
+        assert_eq!(value["items"][1]["drawing"], false);
+        assert_eq!(value["items"][2]["name"], "third");
+        let preview = crate::config::Config::parse(
+            "layout=['third','first','second']\n[widgets.first]\nshow_icon=false\npadding_left=24",
+        )
+        .unwrap();
+        state.preview("editor", Some(preview)).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(value["items"][0]["name"], "third");
+        assert_eq!(value["items"][1]["padding_left"], 24.);
+        state.preview("editor", None).unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(value["items"][0]["name"], "second");
+        assert_eq!(value["items"][0]["label"], "updated");
+        assert_eq!(state.snapshot().items[0].name, "first");
+        assert!(crate::config::Config::parse("layout=['duplicate','duplicate']").is_err());
+    }
+
+    #[test]
+    fn widget_appearance_survives_updates_batches_animations_and_reload() {
+        use serde_json::json;
+        let config = crate::config::Config::parse("[widgets.time]\nshow_icon=false\nbackground='#112233'\npadding_left=12\npadding_right=14\n[widgets.time.label_style]\ncolor='#abcdef'\nfont='Symbols Nerd Font Mono'").unwrap();
+        let state = crate::state::State::new(&config).with_owner(3);
+        state.add_value(json!({"name":"time","label":"12:00","icon":"symbol:clock","image":"media.artwork","icon_style":{"width":30,"padding":8}})).unwrap();
+        state.add_value(json!({"name":"other","icon":"X"})).unwrap();
+        state
+            .batch(vec![crate::state::Operation::Set {
+                item: "time".into(),
+                patch: json!({"label":"12:01","padding_left":2,"label_style":{"color":"#000000"}}),
+            }])
+            .unwrap();
+        state
+            .animate(
+                "time",
+                json!({"padding_right":20}),
+                200,
+                "linear".into(),
+                false,
+            )
+            .unwrap();
+        let rendered: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        for item in [
+            &rendered["items"][0],
+            &rendered["animations"][0]["from"],
+            &rendered["animations"][0]["to"],
+        ] {
+            assert_eq!(item["label"], "12:01");
+            assert_eq!(item["icon"], "");
+            assert_eq!(item["image"], "");
+            assert_eq!(item["icon_style"]["width"], 0.);
+            assert_eq!(item["icon_style"]["padding"], 0.);
+            assert_eq!(item["padding_left"], 12.);
+            assert_eq!(item["padding_right"], 14.);
+            assert_eq!(item["background"], "#112233");
+            assert_eq!(item["label_style"]["color"], "#abcdef");
+            assert_eq!(item["label_style"]["font"], "Symbols Nerd Font Mono");
+        }
+        assert_eq!(rendered["items"][1]["icon"], "X");
+        let raw = &state.snapshot().items[0];
+        assert_eq!(raw.owner_order, 3);
+        assert_eq!(raw.icon, "symbol:clock");
+        assert_eq!(raw.padding_left, 2.);
+        state.activate(&state.staged(&config)).unwrap();
+        state
+            .add_value(json!({"name":"time","icon":"clock"}))
+            .unwrap();
+        let rendered: serde_json::Value =
+            serde_json::from_str(&super::render_snapshot(&state).unwrap()).unwrap();
+        assert_eq!(rendered["items"][0]["icon"], "");
+        assert_eq!(state.snapshot().widgets, config.widgets);
+    }
+
+    #[test]
+    fn update_indicator_only_appears_when_needed_and_survives_reload() {
+        let config = crate::config::Config::default();
+        let state = crate::state::State::new(&config);
+        let rendered = |state: &crate::state::State| {
+            serde_json::from_str::<serde_json::Value>(&super::render_snapshot(state).unwrap())
+                .unwrap()
+        };
+        assert!(rendered(&state)["items"].as_array().unwrap().is_empty());
+        state
+            .update(|s| {
+                s.plugin_updates = 2;
+                Ok(())
+            })
+            .unwrap();
+        state.batch(vec![]).unwrap();
+        state.activate(&state.staged(&config)).unwrap();
+        let value = rendered(&state);
+        assert_eq!(value["items"][0]["name"], crate::plugin_manager::INDICATOR);
+        assert_eq!(value["items"][0]["clickable"], true);
+        assert_eq!(value["items"][0]["width"].as_f64(), Some(28.));
+        assert!(state.snapshot().items.is_empty());
+        state
+            .update(|s| {
+                s.plugin_updates = 0;
+                Ok(())
+            })
+            .unwrap();
+        assert!(rendered(&state)["items"].as_array().unwrap().is_empty());
+    }
     #[test]
     fn only_actions_and_native_controls_are_clickable_in_the_renderer() {
         let config = crate::config::Config::parse("[[items]]\nname='cpu'\n[[items]]\nname='workspace'\nclickable=true\n[[items]]\nname='slider'\nkind='slider'\n[[items]]\nname='menu'\npopup=['Open']\n[[items]]\nname='disabled'\nclickable=false").unwrap();
@@ -415,5 +649,56 @@ mod tests {
         assert!(permissions["location"].is_boolean());
         assert!(super::set_volume(f64::NAN).is_err());
         assert!(super::set_volume(2.).is_err());
+    }
+}
+
+pub fn show_utility(kind: &str, options: &serde_json::Value) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        [
+            "calendar",
+            "volume",
+            "network",
+            "awake",
+            "timer",
+            "weather",
+            "world_clocks",
+            "temperature"
+        ]
+        .contains(&kind),
+        "unknown utility"
+    );
+    let data = serde_json::to_string(options)?;
+    anyhow::ensure!(
+        options.is_object() && data.len() <= 4096,
+        "invalid utility options"
+    );
+    #[cfg(target_os = "macos")]
+    unsafe {
+        barbar_show_utility(
+            std::ffi::CString::new(kind)?.as_ptr(),
+            std::ffi::CString::new(data)?.as_ptr(),
+        );
+    }
+    Ok(())
+}
+
+pub fn fan_session(socket: &str) -> anyhow::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        anyhow::ensure!(
+            unsafe { libc::geteuid() } == 0,
+            "fan control requires administrator authorization"
+        );
+        let path = std::ffi::CString::new(socket)?;
+        anyhow::ensure!(
+            unsafe { barbar_fan_session(path.as_ptr()) } == 0,
+            "fan-control session failed"
+        );
+        Ok(())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = socket;
+        anyhow::bail!("fan control requires macOS")
     }
 }

@@ -1,4 +1,4 @@
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -27,6 +27,39 @@ struct Definition {
 }
 fn object() -> Value {
     json!({})
+}
+
+const COLOR_KEYS: &[&str] = &[
+    "background",
+    "foreground",
+    "accent",
+    "color",
+    "border_color",
+    "active_color",
+    "inactive_color",
+    "fill_color",
+    "hover_color",
+    "highlight_color",
+    "highlight_background",
+];
+
+pub(crate) fn track_colors(value: &Value, colors: &mut BTreeMap<String, String>) {
+    fn visit(value: &Value, path: &str, key: &str, colors: &mut BTreeMap<String, String>) {
+        if let Value::Object(map) = value {
+            for (key, value) in map {
+                let escaped = key.replace('~', "~0").replace('/', "~1");
+                visit(value, &format!("{path}/{escaped}"), key, colors);
+            }
+        } else {
+            colors.retain(|p, _| p != path && !p.starts_with(&format!("{path}/")));
+            if COLOR_KEYS.contains(&key)
+                && let Some(text) = value.as_str().filter(|s| s.starts_with('@'))
+            {
+                colors.insert(path.to_string(), text.to_string());
+            }
+        }
+    }
+    visit(value, "", "", colors);
 }
 
 pub const DEFAULT: &str = include_str!("../themes/default.toml");
@@ -59,20 +92,29 @@ pub fn path(dir: &Path, name: &str) -> Result<PathBuf> {
 impl Theme {
     pub fn load(name: &str, dir: Option<&Path>) -> Result<Self> {
         path(Path::new("."), name)?;
+        let external = dir.map(|dir| path(dir, name)).transpose()?;
+        let source = external
+            .as_ref()
+            .filter(|file| file.is_file())
+            .map(std::fs::read_to_string)
+            .transpose()?;
+        ensure!(
+            source.is_some() || ["default", "light"].contains(&name),
+            "theme {name} was not found under themes/"
+        );
+        Self::parse(name, source.as_deref().unwrap_or(""))
+    }
+
+    pub fn parse(name: &str, source: &str) -> Result<Self> {
+        path(Path::new("."), name)?;
         let mut definition: Definition = toml::from_str(DEFAULT)?;
         if name == "light" {
             combine(&mut definition, toml::from_str(LIGHT)?);
         }
-        let external = dir.map(|dir| path(dir, name)).transpose()?;
-        if let Some(file) = external.as_ref().filter(|file| file.is_file()) {
-            combine(
-                &mut definition,
-                toml::from_str(&std::fs::read_to_string(file)?)
-                    .with_context(|| format!("invalid theme {}", file.display()))?,
-            );
-        } else if !["default", "light"].contains(&name) {
-            bail!("theme {name} was not found under themes/");
-        }
+        combine(
+            &mut definition,
+            toml::from_str(source).context("invalid theme")?,
+        );
         ensure!(
             definition.palette.len() <= 128,
             "theme palette exceeds 128 colors"
@@ -99,6 +141,8 @@ impl Theme {
             "margin",
             "offset",
             "padding",
+            "padding_top",
+            "padding_bottom",
             "gap",
             "corner_radius",
             "background",
@@ -115,6 +159,7 @@ impl Theme {
             "position",
         ];
         let item_keys = [
+            "show_icon",
             "icon_style",
             "label_style",
             "graph",
@@ -158,33 +203,36 @@ impl Theme {
     }
 
     pub fn resolve(&self, value: &mut Value) -> Result<()> {
-        fn visit(value: &mut Value, key: &str, palette: &BTreeMap<String, String>) -> Result<()> {
+        self.resolve_except(value, &BTreeMap::new())
+    }
+
+    pub(crate) fn resolve_except(
+        &self,
+        value: &mut Value,
+        keep: &BTreeMap<String, String>,
+    ) -> Result<()> {
+        fn visit(
+            value: &mut Value,
+            key: &str,
+            palette: &BTreeMap<String, String>,
+            keep: &BTreeMap<String, String>,
+        ) -> Result<()> {
             match value {
                 Value::Object(map) => {
                     for (key, value) in map {
-                        visit(value, key, palette)?;
+                        visit(value, key, palette, keep)?;
                     }
                 }
                 Value::Array(array) => {
                     for value in array {
-                        visit(value, key, palette)?;
+                        visit(value, key, palette, keep)?;
                     }
                 }
-                Value::String(text)
-                    if [
-                        "background",
-                        "foreground",
-                        "accent",
-                        "color",
-                        "border_color",
-                        "fill_color",
-                        "hover_color",
-                        "highlight_color",
-                        "highlight_background",
-                    ]
-                    .contains(&key)
-                        && text.starts_with('@') =>
-                {
+                Value::String(text) if COLOR_KEYS.contains(&key) && text.starts_with('@') => {
+                    let name = text[1..].split('/').next().unwrap();
+                    if keep.contains_key(name) {
+                        return Ok(());
+                    }
                     *text = resolve_color(text, palette, &mut BTreeSet::new())
                         .with_context(|| format!("resolving {key}"))?;
                 }
@@ -192,7 +240,7 @@ impl Theme {
             }
             Ok(())
         }
-        visit(value, "", &self.palette)
+        visit(value, "", &self.palette, keep)
     }
 
     pub fn apply(&self, config: &mut Value) -> Result<()> {
@@ -265,6 +313,47 @@ fn resolve_color(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn builtin_foreground_tokens_have_contrast_on_their_bar() {
+        fn luminance(hex: &str) -> f64 {
+            [0.2126, 0.7152, 0.0722]
+                .into_iter()
+                .enumerate()
+                .map(|(i, weight)| {
+                    let c =
+                        u8::from_str_radix(&hex[1 + i * 2..3 + i * 2], 16).unwrap() as f64 / 255.;
+                    weight
+                        * if c <= 0.04045 {
+                            c / 12.92
+                        } else {
+                            ((c + 0.055) / 1.055).powf(2.4)
+                        }
+                })
+                .sum()
+        }
+        for name in ["default", "light"] {
+            let theme = Theme::load(name, None).unwrap();
+            let bg = luminance(&theme.palette["background"]);
+            for token in [
+                "foreground",
+                "muted",
+                "accent",
+                "success",
+                "warning",
+                "error",
+                "blue",
+                "teal",
+                "peach",
+                "maroon",
+            ] {
+                let fg = luminance(&theme.palette[token]);
+                assert!(
+                    (fg.max(bg) + 0.05) / (fg.min(bg) + 0.05) >= 4.5,
+                    "{name}: {token}"
+                );
+            }
+        }
+    }
     #[test]
     fn palette_references_opacity_and_cycles_are_checked() {
         let theme = Theme::default();

@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 void bb_emit(NSString *name, NSDictionary *data);
 NSNumber *bb_bool(BOOL value);
+NSDictionary *bb_wifi_state(void);
 void bb_sensors_start(NSArray *detectors);
 void bb_sensors_stop(void);
 void bb_notifications_apply(NSArray *subscriptions);

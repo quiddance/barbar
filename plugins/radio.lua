@@ -8,8 +8,8 @@ return function(kind)
     local hover_version, revision = 0, 0
     local rows, lines = {}, {}
     local scan
-    bar.add({name=name, position="right", icon=kind == "wifi" and "symbol:wifi" or "symbol:antenna.radiowaves.left.and.right",
-        label=title, popup_width=bar.settings.popup_width or 320, clickable=true})
+    bar.add({name=name, display_name=title, position="right", icon=kind == "wifi" and "symbol:wifi" or "symbol:bluetooth",
+        label=bar.settings.show_label and title or "", popup_width=bar.settings.popup_width or 320, clickable=true})
 
     local function popup(next_lines)
         if next_lines then lines = next_lines end
@@ -17,8 +17,10 @@ return function(kind)
         for _, row in ipairs(rows) do operations[#operations+1] = {command="remove", item=row} end
         local function add(row, label, icon, color, clickable)
             next_rows[#next_rows+1] = row
-            operations[#operations+1] = {command="add", item={name=row, position="popup", label=label,
-                icon=icon or "", color=color or "@foreground", clickable=clickable or false}}
+            local item={name=row, position="popup", icon=icon or "", color=color or "@foreground", clickable=clickable or false}
+            if type(label) == "table" then for key,value in pairs(label) do item[key]=value end
+            else item.label=label end
+            operations[#operations+1] = {command="add", item=item}
         end
         local label = powered == nil and ("Checking " .. title .. "…") or ("Turn " .. title .. (powered and " off" or " on"))
         if permission == "bluetooth" then label = "Allow Bluetooth access…"
@@ -44,12 +46,14 @@ return function(kind)
         if value.can_toggle ~= nil then can_toggle = value.can_toggle
         elseif can_toggle == nil then can_toggle = value.available ~= false end
         if kind == "wifi" then
-            bar.set(name, {label=powered and (value.ssid or "Wi-Fi") or "Wi-Fi off",
-                icon=powered and "symbol:wifi" or "symbol:wifi.slash", color=powered and "@foreground" or "@muted"})
+            local rssi = value.rssi
+            local level = type(rssi) == "number" and rssi < 0 and (rssi >= -60 and 3 or rssi >= -70 and 2 or 1) or 0
+            bar.set(name, {label=bar.settings.show_label and (powered and (value.ssid or "Wi-Fi") or "Wi-Fi off") or "",
+                icon=powered and ("symbol:wifi.level." .. level) or "symbol:wifi.slash", color=powered and "@foreground" or "@muted"})
         else
             local connected = 0
             for _, device in ipairs(value.devices or {}) do if device.connected then connected = connected + 1 end end
-            bar.set(name, {label=powered == false and "Bluetooth off" or connected > 0 and tostring(connected) or title,
+            bar.set(name, {label=bar.settings.show_label and (powered == false and "Bluetooth off" or connected > 0 and tostring(connected) or title) or "",
                 color=powered and "@foreground" or "@muted"})
         end
     end
@@ -77,9 +81,13 @@ return function(kind)
                 for _, entry in ipairs(value.networks or value.devices or {}) do
                     if #labels >= 30 then break end
                     local label = entry.ssid or entry.name
-                    if entry.connected then label = "✓ " .. label end
-                    if kind == "wifi" then label = label .. string.format("  %d dBm", entry.rssi)
-                    elseif entry.paired then label = label .. " · paired" end
+                    if kind == "wifi" then
+                        label={label=label, icon=entry.connected and "✓" or "", detail=string.format("%d dBm",entry.rssi),
+                            icon_style={font="SF Pro Text",width=14,padding=0},label_style={align="left"},hoverable=true}
+                    else
+                        if entry.connected then label = "✓ " .. label end
+                        if entry.paired then label = label .. " · paired" end
+                    end
                     labels[#labels+1] = label
                 end
                 if #labels == 0 then labels[#labels+1] = "No networks or devices found" end
@@ -97,7 +105,11 @@ return function(kind)
         return item and (item == name or item:sub(1, #name + 1) == name .. ".")
     end
     bar.on("mouse.entered", function(event)
-        if not owns(event.item) or (event.item ~= name and not visible) then return end
+        if not owns(event.item) then
+            if visible then close() end
+            return
+        end
+        if event.item ~= name and not visible then return end
         local was_visible = visible
         hovered, visible = true, true
         hover_version = hover_version + 1
@@ -119,7 +131,13 @@ return function(kind)
     bar.on("popup.closed", function(event) if event.item == name then close() end end)
     bar.on("mouse.clicked", function(event)
         if event.button ~= 0 then return end
-        if event.item == name or event.item == settings_row then
+        if event.item == name then
+            local was_visible = visible
+            hovered, visible = true, true
+            hover_version = hover_version + 1
+            bar.set(name, {popup_display=event.display or 0})
+            if not was_visible then control_error = nil; scan() else popup() end
+        elseif event.item == settings_row then
             close()
             bar.open_settings(kind)
         elseif visible and permission and (event.item == permission_row or event.item == power_row and permission == "bluetooth") then

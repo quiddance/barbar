@@ -1,0 +1,203 @@
+["wm"]
+"enabled" = false
+"remember_app_workspaces" = true
+"workspaces" = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10"]
+"accordion_padding" = 30
+
+["wm"."workspace_monitors"]
+"1" = "main"
+"2" = "main"
+"3" = "main"
+"4" = "main"
+"5" = "main"
+"6" = "main"
+"7" = "main"
+"8" = "main"
+"9" = "name:^built-in retina display$"
+"10" = "main"
+
+["wm"."gaps"]
+"inner" = 8
+"outer" = 8
+"left" = 8
+"right" = 8
+"bottom" = 8
+"top" = 18
+
+[["wm"."gaps"."monitors"]]
+"monitor" = "name:btop"
+"top" = 18
+
+[["wm"."gaps"."monitors"]]
+"monitor" = "name:studio display$"
+"top" = 58
+
+[["wm"."gaps"."monitors"]]
+"monitor" = "name:^built-in"
+"top" = 26
+
+[["wm"."gaps"."monitors"]]
+"monitor" = "name:^deskpad"
+"top" = 58
+
+["wm"."borders"]
+"enabled" = true
+"width" = 4
+"radius" = 10
+"active_color" = "#7a7a7a"
+"inactive_color" = "#444444"
+
+["wm"."mode"]
+
+["wm"."mode"."main"]
+
+["wm"."mode"."main"."binding"]
+"cmd-h" = []
+"cmd-alt-h" = []
+"alt-h" = "focus left"
+"alt-j" = "focus up"
+"alt-k" = "focus down"
+"alt-l" = "focus right"
+"alt-shift-h" = "move left"
+"alt-shift-j" = "move up"
+"alt-shift-k" = "move down"
+"alt-shift-l" = "move right"
+"ctrl-shift-h" = "join left"
+"ctrl-shift-j" = "join down"
+"ctrl-shift-k" = "join up"
+"ctrl-shift-l" = "join right"
+"alt-f" = "fullscreen"
+"alt-s" = "layout v_accordion"
+"alt-w" = "layout h_accordion"
+"alt-e" = "layout tiles vertical horizontal"
+"alt-shift-space" = "layout floating tiling"
+"ctrl-1" = "workspace 1"
+"ctrl-2" = "workspace 2"
+"ctrl-3" = "workspace 3"
+"ctrl-4" = "workspace 4"
+"ctrl-5" = "workspace 5"
+"ctrl-6" = "workspace 6"
+"ctrl-7" = "workspace 7"
+"ctrl-8" = "workspace 8"
+"ctrl-9" = "workspace 9"
+"ctrl-0" = "workspace 10"
+"ctrl-shift-1" = ["move-to-workspace 1", "workspace 1"]
+"ctrl-shift-2" = ["move-to-workspace 2", "workspace 2"]
+"ctrl-shift-3" = ["move-to-workspace 3", "workspace 3"]
+"ctrl-shift-4" = ["move-to-workspace 4", "workspace 4"]
+"ctrl-shift-5" = ["move-to-workspace 5", "workspace 5"]
+"ctrl-shift-6" = ["move-to-workspace 6", "workspace 6"]
+"ctrl-shift-7" = ["move-to-workspace 7", "workspace 7"]
+"ctrl-shift-8" = ["move-to-workspace 8", "workspace 8"]
+"ctrl-shift-9" = ["move-to-workspace 9", "workspace 9"]
+"ctrl-shift-0" = ["move-to-workspace 10", "workspace 10"]
+"alt-comma" = "mode system"
+"alt-m" = "mode monitor"
+"alt-a" = "mode app"
+"alt-shift-c" = "reload-config"
+"alt-minus" = "resize smart -50"
+"alt-equal" = "resize smart +50"
+
+["wm"."mode"."system"]
+
+["wm"."mode"."system"."binding"]
+"enter" = ["reload-config", "mode main"]
+"esc" = "mode main"
+
+["wm"."mode"."monitor"]
+
+["wm"."mode"."monitor"."binding"]
+"ctrl-n" = ["focus-monitor next"]
+"ctrl-p" = ["focus-monitor prev"]
+"alt-n" = ["move-to-monitor next"]
+"alt-p" = ["move-to-monitor prev"]
+"esc" = "mode main"
+"enter" = "mode main"
+
+["wm"."mode"."app"]
+
+["wm"."mode"."app"."binding"]
+"alt-b" = ["exec true", "mode main"]
+"alt-c" = ["exec true", "mode main"]
+"alt-f" = ["exec true", "mode main"]
+"shift-f" = ["exec true", "mode main"]
+"alt-m" = ["exec true", "mode main"]
+"alt-n" = ["exec true", "mode main"]
+"alt-p" = ["exec true", "mode main"]
+"alt-s" = ["exec true", "mode main"]
+"alt-t" = ["exec true", "mode main"]
+"alt-shift-t" = ["exec true", "mode main"]
+"alt-v" = ["exec true", "mode main"]
+"alt-z" = ["exec true", "mode main"]
+"enter" = "mode main"
+"esc" = "mode main"
+
+[["wm"."rules"]]
+"app_id" = "test.app0"
+"title" = "Picture-in-Picture"
+"floating" = true
+
+[["wm"."rules"]]
+"app_id" = "test.app1"
+"title" = "^VaelClient \\("
+"floating" = true
+
+[["wm"."rules"]]
+"app_id" = "test.app2"
+"workspace" = "1"
+
+[["wm"."rules"]]
+"app_id" = "test.app3"
+"workspace" = "3"
+
+[["wm"."rules"]]
+"app_id" = "test.app4"
+"workspace" = "3"
+
+[["wm"."rules"]]
+"app_id" = "test.app5"
+"workspace" = "4"
+
+[["wm"."rules"]]
+"app_id" = "test.app6"
+"workspace" = "4"
+
+[["wm"."rules"]]
+"app_id" = "test.app7"
+"workspace" = "5"
+
+[["wm"."rules"]]
+"app_id" = "test.app8"
+"workspace" = "5"
+
+[["wm"."rules"]]
+"app_id" = "test.app9"
+"workspace" = "6"
+
+[["wm"."rules"]]
+"app_id" = "test.app10"
+"workspace" = "7"
+
+[["wm"."rules"]]
+"app_id" = "test.app11"
+"workspace" = "8"
+
+[["wm"."rules"]]
+"app_id" = "test.app12"
+"workspace" = "8"
+
+[["wm"."rules"]]
+"app_id" = "test.app13"
+"floating" = true
+
+[["wm"."rules"]]
+"app_id" = "test.app14"
+"floating" = true
+
+[["wm"."rules"]]
+"app_id" = "test.app15"
+"workspace" = "9"
+
+[["wm"."rules"]]
+"app_id" = "test.app16"
+"workspace" = "8"
